@@ -159,6 +159,25 @@ the 27B's `draft-mtp,ngram-mod` recipe over to this model — a config that is a
 a 1.7x loss here. Context is the other throughput lever: the same model at `-c 65536` runs
 14.7 tok/s vs 17.0 at `-c 16384`, because a smaller KV leaves room for more layers on the GPU.
 
+**Tuning dead-end: do NOT hand-place PLE with `-ot`.** The 51B n-gram embedding is the `ple_*`
+tensors plus `per_layer_token_embd`, and it occupies ~17.4 GB of the 22.9 GB llama.cpp puts on
+the GPU (moving it off drops VRAM to 5.6 GB). The model card calls it "more amenable to
+offloading than MoE", which suggests swapping it for expert layers. Measured, that is worse:
+
+| placement | VRAM | prose | copy |
+|---|---|---|---|
+| **default (fit: PLE on GPU, `ffn_*_exps` -> host)** | 22954 MiB | **16.7** | **16.4** |
+| PLE -> CPU, 18 layers of experts -> CUDA0 | 22684 MiB | 14.0 | 15.9 |
+| PLE -> CPU, all experts -> CPU | 5558 MiB | 10.2 | 10.9 |
+
+PLE is read every token and earns its VRAM; the experts are sparsely activated, so a resident
+subset is rarely the one needed. The automatic fit is already right — leave it alone.
+
+**Any `-ot` disables `--fit` entirely**, the same trap as an explicit `-ngl`:
+`common_fit_params: ... model_params::tensor_buft_overrides already set by user, abort`. The
+automatic expert offload then stops too, so llama.cpp tries to put all ~50 GB of experts on the
+card and OOMs. If you use `-ot` at all you must specify the *complete* layout by hand.
+
 **The "51B n-gram" in the model card is not a speculative-decoding table.** Qwen3.8-Flash-Next
 is "125B with 6B activated, plus 51B n-gram embedding and 4B MTP" — an *architectural* embedding
 indexed by short n-grams, a parameter-scaling axis that is part of every forward pass and a
