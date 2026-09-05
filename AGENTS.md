@@ -120,8 +120,27 @@ found` -> `upstream command exited prematurely`. Two independent causes, both fi
      MTP graph for the `qwen4exp` arch, only the tensor names. The main model itself loads
      fine (the arch *is* supported — `qwen4exp` is in the binary), it is only the drafter.
 
-   Needs `unslothai/llama.cpp` or ggml-org PR #28243. Until then serve it with
+   Needs `unslothai/llama.cpp` or ggml-org PR #28243. On the stock image serve it with
    `--spec-type ngram-mod` alone; `draft-mtp` with no loadable head just kills the server.
+
+**Built `Dockerfile.llama.unsloth` (unslothai/llama.cpp PR #144) and tested it: MTP works but
+does not pay here.** That build has `borrow_shared_tensor` (mainline: 0 hits), so the head loads
+and speculation runs. Measured (`-c 16384`, q8_0 KV, `-np 1`, mmap, greedy, n-max 2):
+
+| prompt | no spec | draft-mtp n=2 | acceptance |
+|---|---|---|---|
+| "count to 40" (predictable) | 17.3 | **20.9** (+21%) | 0.985, len 2.97 |
+| novel prose | **15.3** | 13.6 (-11%) | 0.532, len 2.06 |
+
+A win only on highly predictable output, a loss on ordinary text. Cause is VRAM, not the head:
+only ~23 GB of the 82 GB model is resident, so the 2.8 GB draft displaces main-model layers to
+CPU, and 53% acceptance on novel text does not repay that. Unsloth's own 1.3-1.7x figures are
+single-stream on a B200 where the whole model is on-GPU. Keep the stock image for this model.
+
+Two traps when testing it: the README's `-ngl 999` makes `--fit` abort on a card that cannot hold
+the model (it then tries to allocate 50 GB and OOMs) — omit `-ngl` and let fit place layers. And a
+`shared-` head cannot be measured standalone, so fit fills the GPU and the draft then OOMs at
+load; use a self-contained head, which measures cleanly.
 
 Working config: `ngram-mod`, `mmap`, q8_0 KV, `-np 1`, `-c 65536` -> **14.7 tok/s** (13.7 on
 f16 KV). Context is the throughput lever here, not the sampler: the same model at `-c 16384`
@@ -259,7 +278,44 @@ Speculative decoding via llama.cpp's `--spec-type draft-*`. Three distribution p
 
 Notes: the grafted heuristic keys on an `mtp` token in the **repo name**, which misses repos that graft the head in without saying so — `unsloth/Qwen3.8-27B-GGUF` ships `blk.64.nextn.*` inside the main quant yet also publishes a separate `MTP/mtp-*.gguf`. Detect with `head -c 120M model.gguf | strings -n 5 | grep -c nextn`.
 
-**The separate head is NOT redundant for Qwen3.8-27B — measured.** This build logs `model has unused tensor blk.64.nextn.* -- ignoring` and does not draft from the grafted tensors: `--spec-type draft-mtp` with **no** `--model-draft` runs at the un-accelerated baseline (33.6 tok/s, no `draft acceptance` line ever printed). Supplying the 1.3 GB head takes the same workload to 59.5 tok/s. Do not "save VRAM" by dropping it. A `spec-type` naming a draft-* drafter with no `--model-draft` is silently a no-op, not an error — the only symptom is a missing acceptance line in the logs. `mtp_head` only forces a re-download when it's a *new non-empty* head (removing one just drops `--model-draft` on the next sync). The grafted heuristic only gates auto-injection of flags; the head dropdown is driven by real file detection.
+**The grafted head in `unsloth/Qwen3.8-27B-GGUF` DOES work without `--model-draft`.** Passing
+`--spec-type draft-mtp` alone makes llama.cpp build the drafter from the tensors already inside
+the main quant — the log says so explicitly and speculation runs:
+
+```
+I common_speculative_init_result: creating MTP draft context against the target model '<main>.gguf'
+I slot print_timing: draft acceptance = 0.95000 ( 57 accepted / 60 generated), mean len = 2.90
+```
+
+So selecting the repo's separate `MTP/mtp-*.gguf` head spends ~1.3 GB of VRAM on a second copy
+of something the quant already carries. The `model has unused tensor blk.64.nextn.* -- ignoring`
+warning appears when a **separate** head is supplied (the grafted copy is then genuinely unused)
+— it is not evidence that the grafted path is broken.
+
+Verify which path you are on from the log, never by inference: `creating MTP draft context
+against the target model` = grafted; `loading draft model '<path>'` = separate file. A
+`draft acceptance` line proves speculation is live either way.
+
+**Grafted beats the separate head — measured** (39k prompt, prose, `-c 131072`, q8_0 KV):
+
+| 27B config | tok/s | acceptance | VRAM |
+|---|---|---|---|
+| **grafted, `--spec-draft-n-max 4`** | **56.7** | 0.593 | **23002 MiB** |
+| separate 1.3 GB head, n-max 4 | 51.7 | 0.515 | 23778 MiB |
+| grafted, n-max 2 | 54.1 | 0.742 | 22702 MiB |
+
+10% faster *and* 776 MB cheaper. The served config therefore sets no `mtp_head`. Community
+guides recommend `n-max 2` for 24 GB cards; measured here n-max 4 wins on the grafted path
+(higher acceptance at n=2 does not repay the shorter drafts). Sweep it if the quant changes.
+
+**ngram-mod flag tuning is essentially unexplored upstream.** Every guide and discussion found
+quotes `n-match 24 / n-min 48 / n-max 64` — the defaults — so there is no external corroboration
+either way. Locally, `--spec-ngram-mod-n-match 12` measured +38% on copy-heavy work with no
+cold-prompt regression (see the table below). Treat that as a local result, not consensus. One
+guide reports ngram-mod at 0.97x on cold prompts and calls it a net loss, which matches the
+"no gain on novel text" seen here — it earns its keep only when output repeats the context.
+Also reported upstream: ngram-mod combined with `-sm tensor` silently hangs the GPUs
+(irrelevant single-GPU, relevant if RPC/multi-GPU is ever enabled). `mtp_head` only forces a re-download when it's a *new non-empty* head (removing one just drops `--model-draft` on the next sync). The grafted heuristic only gates auto-injection of flags; the head dropdown is driven by real file detection.
 
 ## Frontend Module Structure
 The inline JS (~700 lines) has been modularized into 9 files loaded via `<script>` tags:
