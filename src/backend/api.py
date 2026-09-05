@@ -31,7 +31,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 async def get_quants(repo: str):
     from huggingface_hub import HfApi
     try:
-        api = HfApi(token=None)
+        api = HfApi(token=os.environ.get("HF_TOKEN") or None)
         log.info(f"Scanning repo '{repo}' for quant files...")
         info = api.model_info(repo, files_metadata=True)
         quants_dict = {}

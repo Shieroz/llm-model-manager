@@ -52,6 +52,13 @@ LLAMA_BACKEND=openvino ./up.sh
 
 ## Gotchas
 - **Download progress is computed from bytes-on-disk**, not stdout. huggingface_hub (≥1.x) no longer emits parseable `tqdm` byte counts, so `process_model` polls the repo's `blobs/` dir each second and reports **bytes fetched this session ÷ bytes still needed** (`expected_total = dl_total`, recorded at setup via `pre_flight_size`). A PTY (`pty.openpty()`) is still opened, but only drained in a thread to keep the child unblocked + capture errors.
+- **`HfApi` must use `HF_TOKEN` (`hf_hub._api()`).** Hardcoding `token=None` was an
+  availability bug, not just a gated-repo one: HF throttles unauthenticated traffic per-IP,
+  and a throttled `model_info()` **hangs** rather than failing fast (measured: >60 s vs
+  0.5 s authenticated on the same repo). These calls are synchronous inside `async` handlers
+  on a single uvicorn worker, so one stalled call wedges the entire app — every endpoint
+  times out until the container is restarted. Still worth moving to `asyncio.to_thread` +
+  a timeout so a slow Hub can never wedge the event loop.
 - **Download reliability**: `HF_HUB_DOWNLOAD_TIMEOUT=30` makes a dead-but-open LFS socket raise (then huggingface_hub resumes the file from its `.incomplete`); a 300 s **stall watchdog** in `process_model` aborts with status `error` if zero bytes flow, so a config never sticks at `downloading`. `hf_xet` (in requirements) accelerates Xet-backed repos transparently; LFS repos use the normal path. The old `HF_HUB_ENABLE_HF_TRANSFER` is deprecated/ignored.
 - **`huggingface_hub` is unpinned on purpose — and don't plan on resume.** No tested version resumes a killed download in this environment, verified empirically with `unsloth/Qwen3.8-Flash-Next-GGUF` (an LFS repo, despite the CDN path saying `xet-bridge`): the CDN honors `Range` (206), but on resume the 1.12.0 client truncated a 2.3 GB `{etag}.incomplete` partial and restarted from 0 (hf's "server ignored Range" self-destruct), and 1.30.0 (PR #4228) is worse — random per-attempt `{uuid}.incomplete` names plus a `finally` that deletes the partial on clean failure. A killed download therefore re-fetches its in-flight shards; size stalls accordingly. `process_model` sweeps stale `.incomplete` files (untouched >10 min) in the repo's `blobs/` dir before each download so orphans from kills don't accumulate. If a specific hf release breaks the app, pin the working version in requirements.txt.
 - **A sharded quant must be complete before sync links it.** `sync_system` marks a config `missing` if the snapshot has any but all of shards `1..N` (declared in the `-NNNNN-of-MMMMM` names) — llama-server loads the whole series from shard 1, so a partial set would serve a truncated model. Likewise `setup_model` re-triggers a download when the prior status is `missing` **or** `error` (redeploying a failed config used to silently write `ready` and serve whatever partial shards were on disk).
@@ -92,6 +99,33 @@ When changing any serving flag, benchmark with a >40k-token prompt and read `pro
    ~1010 tok/s to **11 tok/s** (~100x), with 2.3 GB VRAM still free — so it is not a memory
    problem, it is a missing flash-attention kernel falling back to a slow path. `q8_0` and
    `q4_0` both keep full speed. Do not reach for q5 to free headroom; use `q4_0`.
+
+### Qwen3.8-Flash-Next (UD-IQ3_XXS, 82 GB) on a 24 GB / 73 GB box
+
+Was failing every load for days with `check_tensor_dims: tensor 'token_embd.weight' not
+found` -> `upstream command exited prematurely`. Two independent causes, both fixed:
+
+1. **`--load-mode dio` OOM-kills it.** dio reads weights into memory instead of mapping
+   them, so all 82 GB must be resident against 73 GB of RAM — the kernel OOM-killer takes
+   the process (bare `Killed` in the log, no llama.cpp error). **`--load-mode mmap`** makes
+   pages evictable and it loads in ~33 s. The shard set is complete and byte-identical to
+   upstream; shard 1 really is 10.9 MB (metadata shard), which looks like a truncated
+   download but is not.
+2. **MTP is impossible for this model on mainline llama.cpp.** Both head kinds fail:
+   - `shared-*` heads borrow token_embd/output from the target. This build has **no**
+     `borrow_shared_tensor` (grep the binary: 0 hits), so the borrow surfaces as
+     `token_embd.weight not found`. Upstream docs call this error benign — on a build that
+     *has* borrowing. Here it is fatal.
+   - self-contained heads then fail on `output_hc_norm.weight not found`: mainline has no
+     MTP graph for the `qwen4exp` arch, only the tensor names. The main model itself loads
+     fine (the arch *is* supported — `qwen4exp` is in the binary), it is only the drafter.
+
+   Needs `unslothai/llama.cpp` or ggml-org PR #28243. Until then serve it with
+   `--spec-type ngram-mod` alone; `draft-mtp` with no loadable head just kills the server.
+
+Working config: `ngram-mod`, `mmap`, q8_0 KV, `-np 1`, `-c 65536` -> **14.7 tok/s** (13.7 on
+f16 KV). Context is the throughput lever here, not the sampler: the same model at `-c 16384`
+runs 17.0 tok/s, because a smaller KV leaves room for more layers on the GPU.
 
 ### Reasoning control: server flags vs per-request (measured)
 

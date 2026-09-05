@@ -161,3 +161,30 @@ class TestPreFlightSize:
 
         size = pre_flight_size("test/repo", "abc", "Q4_K_M", "")
         assert size == 5000000000
+
+
+class TestApiAuth:
+    """HfApi must use HF_TOKEN when configured. Unauthenticated HF metadata calls are
+    throttled per-IP and hang rather than failing fast, which takes down the whole
+    single-worker app because these run inside async handlers."""
+
+    @patch("backend.hf_hub.HfApi")
+    def test_uses_hf_token_when_set(self, mock_api, monkeypatch):
+        monkeypatch.setenv("HF_TOKEN", "hf_testtoken")
+        mock_api.return_value.model_info.return_value = MagicMock(sha="abc")
+        resolve_sha("some/repo")
+        mock_api.assert_called_once_with(token="hf_testtoken")
+
+    @patch("backend.hf_hub.HfApi")
+    def test_passes_none_when_unset(self, mock_api, monkeypatch):
+        monkeypatch.delenv("HF_TOKEN", raising=False)
+        mock_api.return_value.model_info.return_value = MagicMock(sha="abc")
+        resolve_sha("some/repo")
+        mock_api.assert_called_once_with(token=None)
+
+    @patch("backend.hf_hub.HfApi")
+    def test_empty_token_is_treated_as_unset(self, mock_api, monkeypatch):
+        monkeypatch.setenv("HF_TOKEN", "")
+        mock_api.return_value.model_info.return_value = MagicMock(sha="abc")
+        resolve_sha("some/repo")
+        mock_api.assert_called_once_with(token=None)
