@@ -142,9 +142,30 @@ the model (it then tries to allocate 50 GB and OOMs) — omit `-ngl` and let fit
 `shared-` head cannot be measured standalone, so fit fills the GPU and the draft then OOMs at
 load; use a self-contained head, which measures cleanly.
 
-Working config: `ngram-mod`, `mmap`, q8_0 KV, `-np 1`, `-c 65536` -> **14.7 tok/s** (13.7 on
-f16 KV). Context is the throughput lever here, not the sampler: the same model at `-c 16384`
-runs 17.0 tok/s, because a smaller KV leaves room for more layers on the GPU.
+**Serve it with `--spec-type none`. Speculation of every kind is a net loss on this model
+here**, the opposite of the 27B — measured at `-c 16384`, q8_0 KV, `-np 1`, mmap, greedy:
+
+| spec-type | prose | copy-heavy | acceptance (copy) |
+|---|---|---|---|
+| **none** | 14.9 | **16.3** | — |
+| `ngram-mod` n-match 12 | 15.0 | 9.6 (**-41%**) | 0.240, len 16.3 |
+| `ngram-mod` n-match 24 | 15.9 | 10.5 (**-35%**) | 0.172, len 12.0 |
+| `draft-mtp` n=2 (unsloth build) | 13.6 (-11%) | — | 0.532, len 2.06 |
+
+Same cause each time, and it is the partial offload, not the drafter: only ~23 GB of the 82 GB
+model is GPU-resident, so verifying a drafted batch means streaming weights from CPU RAM. A
+16-64 token ngram draft at 17-24% acceptance costs far more than the hits repay. Do not carry
+the 27B's `draft-mtp,ngram-mod` recipe over to this model — a config that is a 5x win there is
+a 1.7x loss here. Context is the other throughput lever: the same model at `-c 65536` runs
+14.7 tok/s vs 17.0 at `-c 16384`, because a smaller KV leaves room for more layers on the GPU.
+
+**The "51B n-gram" in the model card is not a speculative-decoding table.** Qwen3.8-Flash-Next
+is "125B with 6B activated, plus 51B n-gram embedding and 4B MTP" — an *architectural* embedding
+indexed by short n-grams, a parameter-scaling axis that is part of every forward pass and a
+large share of the 82 GB file. It is unrelated to `--spec-type ngram-*` (which builds a lookup
+table from the running context) and to `-lcs/--lookup-cache-static` (a prebuilt speculative
+table). No lookup-cache file ships in the repo; the only non-model artifact is
+`imatrix_unsloth.gguf_file`, an importance matrix used when quantizing.
 
 ### Reasoning control: server flags vs per-request (measured)
 
