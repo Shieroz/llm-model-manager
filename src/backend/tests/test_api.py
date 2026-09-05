@@ -247,6 +247,127 @@ class TestSetupModel:
         assert "Provisioning" in result["status"]
         mock_bg.add_task.assert_called_once()
 
+    @patch("backend.api.resolve_sha")
+    @patch("backend.api.pre_flight_size")
+    @patch("backend.api.shutil")
+    @patch("backend.api.os")
+    @pytest.mark.asyncio
+    async def test_retries_download_when_error(
+        self, mock_os, mock_shutil, mock_size, mock_resolve, tmp_state_dir
+    ):
+        mock_resolve.return_value = "abc123"
+        mock_size.return_value = 1000
+        mock_shutil.disk_usage.return_value = (100000, 1000, 5000)
+
+        mock_bg = MagicMock()
+        req = ModelSetup(
+            hf_repo="test/repo",
+            quant="Q4_K_M",
+            symlink_name="test-model",
+            parameters="{}",
+            revision="latest",
+        )
+
+        save_state({"test-model": {"repo": "test/repo", "quant": "Q4_K_M", "revision": "abc123", "status": "error"}})
+        result = await setup_model(req, mock_bg)
+
+        assert "Provisioning" in result["status"]
+        state = load_state()
+        assert state["test-model"]["status"] == "downloading"
+        mock_bg.add_task.assert_called_once()
+
+    @patch("backend.api.head_file_size")
+    @patch("backend.api.resolve_sha")
+    @patch("backend.api.pre_flight_size")
+    @patch("backend.api.shutil")
+    @patch("backend.api.os")
+    @pytest.mark.asyncio
+    async def test_pins_and_stores_cross_repo_head(
+        self, mock_os, mock_shutil, mock_size, mock_resolve, mock_head_size, tmp_state_dir
+    ):
+        """A head repo is resolved to its own SHA and sized on top of the main repo."""
+        mock_resolve.side_effect = lambda repo, ref: (
+            "headsha" if repo == "z-lab/M-DFlash2-GGUF" else "mainsha"
+        )
+        mock_size.return_value = 1000
+        mock_head_size.return_value = 500
+        mock_shutil.disk_usage.return_value = (100000, 1000, 50000)
+
+        mock_bg = MagicMock()
+        req = ModelSetup(
+            hf_repo="test/repo",
+            quant="Q4_K_M",
+            symlink_name="test-model",
+            parameters="{}",
+            revision="latest",
+            mtp_head="M-DFlash2-Q4_K_M.gguf",
+            mtp_head_repo="z-lab/M-DFlash2-GGUF",
+        )
+        result = await setup_model(req, mock_bg)
+
+        assert "Provisioning" in result["status"]
+        cfg = load_state()["test-model"]
+        assert cfg["revision"] == "mainsha"
+        assert cfg["mtp_head_repo"] == "z-lab/M-DFlash2-GGUF"
+        assert cfg["mtp_head_revision"] == "headsha"
+        # head bytes counted on top of the main repo's quant
+        assert cfg["dl_total"] == 1500
+        # main-repo scan must not also try to match the head by filename
+        assert mock_size.call_args.kwargs["head_file"] == ""
+
+    @patch("backend.api.sync_system")
+    @patch("backend.api.resolve_sha")
+    @patch("backend.api.pre_flight_size")
+    @patch("backend.api.shutil")
+    @patch("backend.api.os")
+    @pytest.mark.asyncio
+    async def test_same_repo_head_stores_no_head_repo(
+        self, mock_os, mock_shutil, mock_size, mock_resolve, mock_sync, tmp_state_dir
+    ):
+        """Legacy same-snapshot heads keep working and record an empty head repo."""
+        mock_resolve.return_value = "abc123"
+        mock_size.return_value = 1000
+        mock_shutil.disk_usage.return_value = (100000, 1000, 50000)
+
+        mock_bg = MagicMock()
+        req = ModelSetup(
+            hf_repo="test/repo", quant="Q4_K_M", symlink_name="test-model",
+            parameters="{}", revision="latest", mtp_head="mtp-head.gguf",
+        )
+        await setup_model(req, mock_bg)
+
+        cfg = load_state()["test-model"]
+        assert cfg["mtp_head_repo"] == ""
+        assert cfg["mtp_head_revision"] == ""
+        assert mock_size.call_args.kwargs["head_file"] == "mtp-head.gguf"
+
+    @patch("backend.api.sync_system")
+    @patch("backend.api.resolve_sha")
+    @patch("backend.api.pre_flight_size")
+    @patch("backend.api.shutil")
+    @patch("backend.api.os")
+    @pytest.mark.asyncio
+    async def test_keeps_downloading_when_in_progress(
+        self, mock_os, mock_shutil, mock_size, mock_resolve, mock_sync, tmp_state_dir
+    ):
+        mock_resolve.return_value = "abc123"
+
+        mock_bg = MagicMock()
+        req = ModelSetup(
+            hf_repo="test/repo",
+            quant="Q4_K_M",
+            symlink_name="test-model",
+            parameters="{}",
+            revision="latest",
+        )
+
+        save_state({"test-model": {"repo": "test/repo", "quant": "Q4_K_M", "revision": "abc123", "status": "downloading"}})
+        await setup_model(req, mock_bg)
+
+        state = load_state()
+        assert state["test-model"]["status"] == "downloading"
+        mock_bg.add_task.assert_not_called()
+
 
 class TestDeleteConfig:
     @pytest.mark.asyncio

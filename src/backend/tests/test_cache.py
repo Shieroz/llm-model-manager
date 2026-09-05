@@ -157,3 +157,57 @@ class TestPruneUnreferencedFiles:
         mock_scan.return_value = self._mock_cache("UNREFERENCED_SHA", [f])
         prune_unreferenced_files(sample_state)
         assert link.exists()  # revision not in state -> left to revision-level prune
+
+
+class TestCrossRepoHeadRetention:
+    def test_in_use_revisions_includes_cross_repo_head(self):
+        """The head repo is referenced only by mtp_head_repo; omitting it would let the
+        startup prune delete the head right after it downloaded."""
+        state = {
+            "_meta": {"rpc_mode": False},
+            "cfg": {
+                "repo": "u/main-GGUF", "revision": "mainsha", "quant": "Q4_K_M",
+                "mtp_head": "Model-DFlash2-Q4_K_M.gguf",
+                "mtp_head_repo": "z-lab/Model-DFlash2-GGUF",
+                "mtp_head_revision": "headsha",
+            },
+        }
+        assert in_use_revisions(state) == {
+            ("u/main-GGUF", "mainsha"),
+            ("z-lab/Model-DFlash2-GGUF", "headsha"),
+        }
+
+    def test_orphan_repo_sweep_keeps_cross_repo_head_dir(self, tmp_path, monkeypatch):
+        """The second prune pass sweeps by repo dir name, not revision, so it needs the
+        head repo too — otherwise it rmtree's the head right after it downloads."""
+        import backend.cache as C
+        cache_dir = tmp_path / "cache"
+        (cache_dir / "models--u--main-GGUF").mkdir(parents=True)
+        (cache_dir / "models--z-lab--M-DFlash2-GGUF").mkdir(parents=True)
+        (cache_dir / "models--someone--stale-GGUF").mkdir(parents=True)
+        monkeypatch.setattr(C, "CACHE_DIR", str(cache_dir))
+        monkeypatch.setattr(C, "scan_cache", lambda: None)
+        monkeypatch.setattr(C, "prune_unreferenced_files", lambda st: None)
+
+        state = {
+            "_meta": {"rpc_mode": False},
+            "cfg": {
+                "repo": "u/main-GGUF", "revision": "mainsha", "quant": "Q4_K_M",
+                "mtp_head": "M-DFlash2-Q4_K_M.gguf",
+                "mtp_head_repo": "z-lab/M-DFlash2-GGUF",
+                "mtp_head_revision": "headsha",
+            },
+        }
+        C.prune_unreferenced_revisions(state)
+
+        assert (cache_dir / "models--u--main-GGUF").is_dir()
+        assert (cache_dir / "models--z-lab--M-DFlash2-GGUF").is_dir()
+        assert not (cache_dir / "models--someone--stale-GGUF").exists()
+
+    def test_in_use_revisions_same_repo_head_unchanged(self):
+        state = {
+            "_meta": {"rpc_mode": False},
+            "cfg": {"repo": "u/main-GGUF", "revision": "mainsha", "quant": "Q4_K_M",
+                    "mtp_head": "mtp-head.gguf"},
+        }
+        assert in_use_revisions(state) == {("u/main-GGUF", "mainsha")}

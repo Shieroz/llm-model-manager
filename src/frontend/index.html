@@ -89,6 +89,14 @@
                     <div id="mtp_box" class="hidden bg-gray-900/40 border border-gray-700 rounded p-2 space-y-2">
                         <span class="block text-sm text-gray-300 font-medium">MTP (multi-token prediction)</span>
                         <p id="mtp_grafted_note" class="hidden text-xs text-blue-400">Grafted MTP build detected — <code class="text-gray-400">spec-type: draft-mtp</code> added to the parameters automatically. Remove it there to disable.</p>
+                        <div id="mtp_head_repo_row">
+                            <label for="mtp_head_repo" class="block text-xs text-gray-400">Head repo (optional — leave blank if the head ships with the model)</label>
+                            <div class="flex gap-2 mt-1">
+                                <input type="text" id="mtp_head_repo" placeholder="e.g. z-lab/Qwen3.8-27B-DFlash2-GGUF" class="flex-1 bg-gray-700 border-gray-600 rounded p-1 text-white text-sm font-mono">
+                                <button type="button" id="mtp_head_repo_load" class="bg-gray-600 hover:bg-gray-500 text-white text-sm px-3 rounded transition">Load</button>
+                            </div>
+                            <p id="mtp_head_repo_status" class="text-xs text-gray-500 mt-1 hidden"></p>
+                        </div>
                         <div id="mtp_head_row" class="hidden">
                             <label for="mtp_head" class="block text-xs text-gray-400">Draft head (separate-head model)</label>
                             <select id="mtp_head" class="mt-1 w-full bg-gray-700 border-gray-600 rounded p-1 text-white text-sm">

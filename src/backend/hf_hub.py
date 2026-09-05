@@ -54,6 +54,20 @@ def get_commits(repo: str, limit: int = 50, revision: str = "main") -> list:
     return result
 
 
+def head_file_size(repo: str, sha: str, head_file: str) -> int:
+    """Size of a single draft-head GGUF in another repo. Used when the head is published
+    separately from the target model, so pre_flight_size() (which scans only the main
+    repo) can't see it. Returns 0 if the file isn't in that revision."""
+    if not (repo and sha and head_file):
+        return 0
+    api = HfApi(token=None)
+    info = api.model_info(repo, revision=sha, files_metadata=True)
+    for f in info.siblings:
+        if f.rfilename == head_file:
+            return f.size or 0
+    return 0
+
+
 def pre_flight_size(repo: str, sha: str, quant: str, mmproj: str, head_file: str = "") -> int:
     api = HfApi(token=None)
     info = api.model_info(repo, revision=sha, files_metadata=True)

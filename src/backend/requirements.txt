@@ -3,6 +3,12 @@ uvicorn
 pydantic
 websockets
 aiofiles
+# Deliberately unpinned. No tested version resumes a killed download in this environment:
+# the CDN honors Range (206), but the hf client truncates the partial and restarts from 0
+# when resuming (observed on 1.12.0; 1.30.0 is worse — random per-attempt {uuid}.incomplete
+# names plus a finally that deletes the partial on clean failure). Don't plan on resume;
+# download.py sweeps stale .incomplete orphans before each run. If a release breaks the
+# app, pin the working version here.
 huggingface_hub[cli,hf_xet]
 pyyaml
 docker

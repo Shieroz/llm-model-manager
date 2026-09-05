@@ -32,7 +32,12 @@ def process_model(req: ModelSetup) -> None:
         # (the bare glob *F16*.gguf matches BF16). Mirrors QUANT_REGEX's [-._] prefix.
         patterns.append(f"*mmproj*[-._]{req.mmproj}.gguf")
         patterns.append(f"*mmproj*[-._]{req.mmproj}-*-of-*.gguf")
-    if req.mtp_head:
+    # A head in its own repo is fetched by a second snapshot_download below; only a
+    # same-repo head joins the main allow_patterns.
+    head_repo = req.mtp_head_repo if (req.mtp_head and req.mtp_head_repo
+                                      and req.mtp_head_repo != req.hf_repo) else ""
+    head_sha = req.mtp_head_revision if head_repo else ""
+    if req.mtp_head and not head_repo:
         patterns.append(req.mtp_head)  # exact rfilename of the draft head (same repo)
 
     # HF_HUB_DOWNLOAD_TIMEOUT bounds each socket read: a dead-but-open connection (the
@@ -52,6 +57,14 @@ snapshot_download(
     revision={req.revision!r},
     max_workers=4,
 )
+if {head_repo!r}:
+    snapshot_download(
+        repo_id={head_repo!r},
+        allow_patterns=[{req.mtp_head!r}],
+        cache_dir={CACHE_DIR!r},
+        revision={head_sha!r},
+        max_workers=4,
+    )
 """
     os.makedirs(CACHE_DIR, exist_ok=True)
     refs_dir = os.path.join(
@@ -87,19 +100,46 @@ snapshot_download(
     # Expected total bytes (selected quant + mmproj + head), recorded at setup time.
     st0 = load_state()
     expected_total = int((st0.get(req.symlink_name) or {}).get("dl_total", 0) or 0)
-    blob_dir = os.path.join(CACHE_DIR, f"models--{req.hf_repo.replace('/', '--')}", "blobs")
+    # Progress sums the blob dirs of every repo this job pulls from, so a cross-repo
+    # head's bytes count toward the bar and the stall watchdog instead of looking frozen.
+    blob_dirs = [os.path.join(CACHE_DIR, f"models--{req.hf_repo.replace('/', '--')}", "blobs")]
+    if head_repo:
+        blob_dirs.append(os.path.join(CACHE_DIR, f"models--{head_repo.replace('/', '--')}", "blobs"))
+    blob_dir = blob_dirs[0]
 
-    def blob_bytes() -> int:
-        total = 0
+    # Sweep partial files left behind by a killed download (stall watchdog SIGKILL, or a
+    # container restart mid-download). huggingface_hub only resumes an .incomplete whose
+    # name matches its own stable scheme; anything stale (>10 min untouched) is either an
+    # orphan from a prior aborted run or a foreign-named partial that will never be reused.
+    # Deleting it both reclaims disk and avoids a half-dead file blocking a fresh attempt.
+    _stale_cutoff = time.time() - 600
+    for _bd in blob_dirs:
         try:
-            with os.scandir(blob_dir) as it:
+            with os.scandir(_bd) as it:
                 for e in it:
+                    if not e.name.endswith(".incomplete"):
+                        continue
                     try:
-                        total += e.stat().st_size
+                        if e.stat().st_mtime < _stale_cutoff:
+                            log.info(f"Removing stale partial {e.name} before download of {req.symlink_name}.")
+                            os.unlink(e.path)
                     except OSError:
                         pass
         except FileNotFoundError:
             pass
+
+    def blob_bytes() -> int:
+        total = 0
+        for bd in blob_dirs:
+            try:
+                with os.scandir(bd) as it:
+                    for e in it:
+                        try:
+                            total += e.stat().st_size
+                        except OSError:
+                            pass
+            except FileNotFoundError:
+                pass
         return total
 
     # Drain the PTY in a thread so the child never blocks on a full terminal buffer,
@@ -185,14 +225,18 @@ snapshot_download(
         # Ensure refs/main points to the downloaded SHA so scan_cache_dir can find the snapshot.
         # Without this, if HF's main branch advanced after the original download, the ref becomes
         # stale and the snapshot is invisible to scan_cache_dir.
-        try:
-            os.makedirs(refs_dir, exist_ok=True)
-            refs_main = os.path.join(refs_dir, "main")
-            with open(refs_main, "w") as rf:
-                rf.write(req.revision)
-            log.debug(f"Updated refs/main → {req.revision[:12]} for {req.hf_repo}")
-        except Exception as e:
-            log.warning(f"Could not update refs/main for {req.hf_repo}: {e}")
+        _refs = [(req.hf_repo, req.revision, refs_dir)]
+        if head_repo:
+            _refs.append((head_repo, head_sha, os.path.join(
+                CACHE_DIR, f"models--{head_repo.replace('/', '--')}", "refs")))
+        for _repo, _sha, _rdir in _refs:
+            try:
+                os.makedirs(_rdir, exist_ok=True)
+                with open(os.path.join(_rdir, "main"), "w") as rf:
+                    rf.write(_sha)
+                log.debug(f"Updated refs/main → {_sha[:12]} for {_repo}")
+            except Exception as e:
+                log.warning(f"Could not update refs/main for {_repo}: {e}")
         if req.symlink_name in state:
             state[req.symlink_name]["status"] = "ready"
             save_state(state)

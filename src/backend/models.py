@@ -9,10 +9,16 @@ class ModelSetup(BaseModel):
     original_name: str = ""
     parameters: str
     revision: str = "latest"
-    # MTP draft head (separate-head models, same repo as the main quant). rfilename of
-    # the head GGUF, or "" for grafted/no-MTP models. Cross-repo heads are not managed
-    # here — users wire those manually via params + a served symlink path.
+    # Separate draft head (MTP / EAGLE3 / DFlash2 / DSpark). rfilename of the head
+    # GGUF within its repo, or "" for grafted/no-head models.
     mtp_head: str = ""
+    # Repo the head lives in. Empty means "same repo as the main quant" (the common
+    # case, and what every pre-existing config in state.json means). Set it to pull a
+    # head published separately from the target model, e.g. z-lab/Qwen3.8-27B-DFlash2-GGUF.
+    mtp_head_repo: str = ""
+    # Ref for mtp_head_repo, resolved to a concrete SHA at setup like the main revision
+    # is, so an upstream push can't swap the head under a pinned config.
+    mtp_head_revision: str = "latest"
 
 
 class RevisionDeleteReq(BaseModel):

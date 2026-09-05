@@ -85,15 +85,48 @@ def sync_system(state: dict, restart: bool = True) -> None:
             elif matched_q == quant.upper():
                 quant_files.append(cf)
 
-        # MTP draft head — lives in the same snapshot as the main quant.
+        # Separate draft head (MTP / EAGLE3 / DFlash2 / DSpark). It normally lives in the
+        # same snapshot as the main quant, but may be published in its own repo — then
+        # mtp_head_repo/mtp_head_revision pin the snapshot to resolve it against.
         head_file = data.get("mtp_head", "")
+        head_repo = data.get("mtp_head_repo", "") or repo
+        head_sha = data.get("mtp_head_revision", "") or sha
         head_cf = None
         if head_file:
-            head_base = os.path.basename(head_file)
-            for cf in rev.files:
-                if os.path.basename(str(cf.file_path)) == head_base:
-                    head_cf = cf
-                    break
+            head_rev = rev if (head_repo == repo and head_sha == sha) else \
+                rev_lookup.get((head_repo, head_sha))
+            if head_rev is None:
+                log.warning(
+                    f"Draft-head snapshot missing for {name} "
+                    f"(repo={head_repo}, sha={head_sha[:12]}). Marking missing."
+                )
+            else:
+                head_base = os.path.basename(head_file)
+                for cf in head_rev.files:
+                    if os.path.basename(str(cf.file_path)) == head_base:
+                        head_cf = cf
+                        break
+
+        # A sharded quant must be complete (shards 1..N all present) — llama-server
+        # loads the whole series from shard 1, so a partial set (e.g. after an aborted
+        # download that left the rest as .incomplete blobs) would serve a truncated
+        # model. The snapshot only lists completed files, so missing shards are invisible
+        # unless we count against the total declared in the names.
+        if quant_files:
+            shards = {}
+            for cf in quant_files:
+                sm = re.search(r'-(\d{5})-of-(\d{5})\.gguf$', cf.file_name, re.IGNORECASE)
+                if sm:
+                    shards[int(sm.group(1))] = int(sm.group(2))
+            if shards and set(shards) != set(range(1, max(shards.values()) + 1)):
+                log.warning(
+                    f"Incomplete shard set for {name}: have {sorted(shards)} of "
+                    f"{max(shards.values())}. Marking missing."
+                )
+                if data.get("status") != "missing":
+                    data["status"] = "missing"
+                    state_changed = True
+                continue
 
         if not quant_files or (mmproj and mmproj_file is None) or (head_file and head_cf is None):
             log.warning(f"Required files missing in snapshot for {name}. Marking missing.")

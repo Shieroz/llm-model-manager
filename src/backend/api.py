@@ -8,7 +8,7 @@ from fastapi import BackgroundTasks, HTTPException, WebSocket, WebSocketDisconne
 
 from backend.cache import scan_cache, prune_unreferenced_revisions
 from backend.config import QUANT_REGEX, is_mtp_head_file
-from backend.hf_hub import get_branches, get_commits, pre_flight_size, resolve_sha
+from backend.hf_hub import get_branches, get_commits, head_file_size, pre_flight_size, resolve_sha
 from backend.models import ModelSetup, RevisionDeleteReq, RpcModeReq
 from backend.state import format_bytes, iter_configs, load_state, save_state
 from backend.sync import sync_system
@@ -222,11 +222,26 @@ async def setup_model(req: ModelSetup, background_tasks: BackgroundTasks):
         raise HTTPException(status_code=400, detail=f"Invalid repo/revision: {e}")
     req.revision = resolved_sha
 
+    # Pin the head repo the same way. Empty mtp_head_repo (or one equal to the main repo)
+    # keeps the legacy same-snapshot behaviour and stores no head repo in state.
+    head_repo = req.mtp_head_repo if (req.mtp_head and req.mtp_head_repo
+                                      and req.mtp_head_repo != req.hf_repo) else ""
+    head_sha = ""
+    if head_repo:
+        try:
+            head_ref = "main" if req.mtp_head_revision in ("", "latest") else req.mtp_head_revision
+            head_sha = resolve_sha(head_repo, head_ref)
+        except Exception as e:
+            log.error(f"Could not resolve draft-head revision for {head_repo}: {e}")
+            raise HTTPException(status_code=400, detail=f"Invalid draft-head repo/revision: {e}")
+    req.mtp_head_repo, req.mtp_head_revision = head_repo, head_sha
+
     state = load_state()
     if req.original_name and req.original_name != req.symlink_name and req.original_name in state:
         del state[req.original_name]
 
     existing = state.get(req.symlink_name) or {}
+    existing_status = existing.get("status")
     needs_download = (
         not existing
         or existing.get("repo") != req.hf_repo
@@ -235,8 +250,15 @@ async def setup_model(req: ModelSetup, background_tasks: BackgroundTasks):
         # Only a NEW non-empty head needs fetching. Removing a head (req.mtp_head == "")
         # just drops --model-draft on the next sync — nothing to download.
         or (req.mtp_head and existing.get("mtp_head", "") != req.mtp_head)
+        # A head that moved repo/revision must be re-fetched even if its filename matches.
+        or (req.mtp_head and (existing.get("mtp_head_repo", "") != head_repo
+                              or existing.get("mtp_head_revision", "") != head_sha))
         or existing.get("revision") != resolved_sha
-        or existing.get("status") == "missing"
+        # "missing" = files absent from cache; "error" = a failed/interrupted download
+        # that must be retried (huggingface_hub resumes from partial .incomplete blobs).
+        # Without this, redeploying a failed config writes status "ready" and serves
+        # whatever partial shards happen to be on disk.
+        or existing_status in ("missing", "error")
     )
 
     warning_msg = ""
@@ -245,7 +267,9 @@ async def setup_model(req: ModelSetup, background_tasks: BackgroundTasks):
         os.makedirs("/models/.cache", exist_ok=True)
         try:
             model_size = pre_flight_size(req.hf_repo, resolved_sha, req.quant, req.mmproj,
-                                         head_file=req.mtp_head)
+                                         head_file="" if head_repo else req.mtp_head)
+            if head_repo:
+                model_size += head_file_size(head_repo, head_sha, req.mtp_head)
         except Exception as e:
             log.error(f"Pre-flight API check failed: {e}")
             raise HTTPException(status_code=400, detail=f"API Error: {e}")
@@ -259,14 +283,25 @@ async def setup_model(req: ModelSetup, background_tasks: BackgroundTasks):
         if (used + model_size) / total > 0.8:
             warning_msg = " (Warning: This will push disk usage above 80%)"
 
+    if needs_download:
+        new_status = "downloading"
+    elif existing_status == "downloading":
+        # A background download from a prior setup is still running; keep it visible
+        # instead of clobbering it with "ready" (its progress writer checks for it).
+        new_status = "downloading"
+    else:
+        new_status = "ready"
+
     state[req.symlink_name] = {
         "repo": req.hf_repo,
         "quant": req.quant,
         "mmproj": req.mmproj,
         "params": params_dict,
-        "status": "downloading" if needs_download else "ready",
+        "status": new_status,
         "revision": resolved_sha,
         "mtp_head": req.mtp_head,
+        "mtp_head_repo": head_repo,
+        "mtp_head_revision": head_sha,
         "dl_total": model_size if needs_download else existing.get("dl_total", 0),
     }
     save_state(state)

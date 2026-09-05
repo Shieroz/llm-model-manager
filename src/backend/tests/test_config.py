@@ -120,3 +120,24 @@ class TestLlamaShortFlags:
         assert "a" in LLAMA_SHORT_FLAGS
         assert "b" in LLAMA_SHORT_FLAGS
         assert "h" in LLAMA_SHORT_FLAGS
+
+
+class TestDraftHeadFamilies:
+    """Heads for every family llama-server can load via --model-draft must be detected:
+    an unmatched head leaks into the quant list AND gets auto-pruned as a stale quant."""
+
+    def test_detects_dflash_head(self):
+        assert is_mtp_head_file("Qwen3.8-27B-DFlash2-Q4_K_M.gguf", 1_140_000_000)
+
+    def test_detects_dspark_head(self):
+        assert is_mtp_head_file("Model-DSpark-Q4_K_M.gguf", 900_000_000)
+
+    def test_detects_eagle_head(self):
+        assert is_mtp_head_file("Model-EAGLE3-Q8_0.gguf", 900_000_000)
+
+    def test_oversized_dflash_named_file_is_not_a_head(self):
+        """A grafted main GGUF that merely embeds the name stays a quant."""
+        assert not is_mtp_head_file("Model-DFlash2-Q4_K_M.gguf", 20 * 1024 ** 3)
+
+    def test_mmproj_never_a_head(self):
+        assert not is_mtp_head_file("mmproj-dflash-F16.gguf", 100)

@@ -96,7 +96,7 @@ const App = (() => {
             params.mmproj = `/models/served/${conf.name}-mmproj-${conf.mmproj.toUpperCase()}.gguf`;
         }
         Utils.getEl("parameters").value = JSON.stringify(params, null, 2);
-        Utils.getEl("mtp_head").value = conf.mtp_head || "";
+        await Form.restoreHead(conf.mtp_head_repo || "", conf.mtp_head || "");
         Form.syncMtpFromParams();
         window.scrollTo({ top: 0, behavior: "smooth" });
     }
@@ -132,7 +132,7 @@ const App = (() => {
             params.mmproj = `/models/served/${conf.name}-mmproj-${conf.mmproj.toUpperCase()}.gguf`;
         }
         Utils.getEl("parameters").value = JSON.stringify(params, null, 2);
-        Utils.getEl("mtp_head").value = conf.mtp_head || "";
+        await Form.restoreHead(conf.mtp_head_repo || "", conf.mtp_head || "");
         Form.syncMtpFromParams();
         window.scrollTo({ top: 0, behavior: "smooth" });
     }

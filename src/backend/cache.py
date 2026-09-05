@@ -23,12 +23,18 @@ def scan_cache():
 
 
 def in_use_revisions(state: dict) -> set:
-    """Set of (repo_id, commit_sha) tuples referenced by state."""
-    return {
-        (d["repo"], d["revision"])
-        for _, d in iter_configs(state)
-        if d.get("repo") and d.get("revision")
-    }
+    """Set of (repo_id, commit_sha) tuples referenced by state.
+
+    Includes cross-repo draft-head snapshots: a head published in its own repo is the
+    only thing referencing that revision, so omitting it would let the startup prune
+    delete the head right after it finished downloading."""
+    out = set()
+    for _, d in iter_configs(state):
+        if d.get("repo") and d.get("revision"):
+            out.add((d["repo"], d["revision"]))
+        if d.get("mtp_head") and d.get("mtp_head_repo") and d.get("mtp_head_revision"):
+            out.add((d["mtp_head_repo"], d["mtp_head_revision"]))
+    return out
 
 
 def prune_unreferenced_revisions(state: dict) -> None:
@@ -51,10 +57,16 @@ def prune_unreferenced_revisions(state: dict) -> None:
     prune_unreferenced_files(state)
 
     # Second pass: corrupted repo dirs (empty/broken snapshots) that scan_cache_dir excludes.
-    expected_dirs = {
-        f"models--{d['repo'].replace('/', '--')}"
-        for _, d in iter_configs(state) if d.get("repo")
-    }
+    # Must cover cross-repo draft-head repos too — they hold only the head, so a set built
+    # from d['repo'] alone treats the whole head repo as an orphan and rmtree's it right
+    # after it downloaded.
+    expected_repos = set()
+    for _, d in iter_configs(state):
+        if d.get("repo"):
+            expected_repos.add(d["repo"])
+        if d.get("mtp_head") and d.get("mtp_head_repo"):
+            expected_repos.add(d["mtp_head_repo"])
+    expected_dirs = {f"models--{r.replace('/', '--')}" for r in expected_repos}
     if os.path.isdir(CACHE_DIR):
         for entry in os.listdir(CACHE_DIR):
             if not entry.startswith("models--"):

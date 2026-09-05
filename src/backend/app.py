@@ -61,6 +61,8 @@ async def lifespan(app: FastAPI):
                 parameters=json.dumps(data["params"]),
                 revision=data["revision"],
                 mtp_head=data.get("mtp_head", ""),
+                mtp_head_repo=data.get("mtp_head_repo", ""),
+                mtp_head_revision=data.get("mtp_head_revision", ""),
             )
             threading.Thread(target=process_model, args=(req,), daemon=True).start()
         elif data.get("status") == "downloading":

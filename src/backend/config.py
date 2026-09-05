@@ -16,12 +16,18 @@ SHA_RE = re.compile(r'/snapshots/([a-f0-9]{40})/')
 # Filename hints that mark a runtime MTP/speculative draft head (e.g. gemma-4's
 # gemma4-assistant, NextN, EAGLE). Heads are small, so a size cap keeps a grafted
 # main GGUF that happens to embed "MTP" in its filename out of the head list.
-MTP_HEAD_HINTS = ("mtp", "assistant", "nextn", "eagle")
+MTP_HEAD_HINTS = ("mtp", "assistant", "nextn", "eagle", "dflash", "dspark")
 MTP_HEAD_MAX_BYTES = 4 * 1024 ** 3
 
 
 def is_mtp_head_file(fname: str, size: int = 0) -> bool:
-    """True if a GGUF looks like a small separate MTP draft head (not a quant/mmproj)."""
+    """True if a GGUF looks like a small separate draft head (not a quant/mmproj).
+
+    Covers every separate-head drafter llama-server can load via --model-draft:
+    MTP/nextn, EAGLE3, DFlash2 and DSpark. Matching matters twice over — an
+    unmatched head both leaks into the quant list in get_quants() and, because
+    heads are commonly named like "...-DFlash2-Q4_K_M.gguf", gets classified as
+    a stale quant variant and auto-pruned by prune_unreferenced_files()."""
     low = fname.lower()
     if not low.endswith(".gguf") or "mmproj" in low:
         return False

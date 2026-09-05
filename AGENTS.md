@@ -10,7 +10,7 @@
   - `src/backend/app.py` — FastAPI setup, lifespan, route definitions
   - `src/backend/api.py` — all route handlers (quants, commits, models, rpc, revisions, setup, configs)
   - `src/backend/config.py` — constants, paths, QUANT_REGEX, MTP_HEAD_HINTS/is_mtp_head_file, LLAMA_SHORT_FLAGS
-  - `src/backend/models.py` — Pydantic models (ModelSetup incl. mtp_head, RevisionDeleteReq, RpcModeReq)
+  - `src/backend/models.py` — Pydantic models (ModelSetup incl. mtp_head/mtp_head_repo/mtp_head_revision, RevisionDeleteReq, RpcModeReq)
   - `src/backend/state.py` — load_state, save_state (atomic write), iter_configs, format_bytes
   - `src/backend/cache.py` — scan_cache, in_use_revisions, prune_unreferenced_revisions/files
   - `src/backend/hf_hub.py` — resolve_sha, get_commits, pre_flight_size (incl. head)
@@ -53,6 +53,8 @@ LLAMA_BACKEND=openvino ./up.sh
 ## Gotchas
 - **Download progress is computed from bytes-on-disk**, not stdout. huggingface_hub (≥1.x) no longer emits parseable `tqdm` byte counts, so `process_model` polls the repo's `blobs/` dir each second and reports **bytes fetched this session ÷ bytes still needed** (`expected_total = dl_total`, recorded at setup via `pre_flight_size`). A PTY (`pty.openpty()`) is still opened, but only drained in a thread to keep the child unblocked + capture errors.
 - **Download reliability**: `HF_HUB_DOWNLOAD_TIMEOUT=30` makes a dead-but-open LFS socket raise (then huggingface_hub resumes the file from its `.incomplete`); a 300 s **stall watchdog** in `process_model` aborts with status `error` if zero bytes flow, so a config never sticks at `downloading`. `hf_xet` (in requirements) accelerates Xet-backed repos transparently; LFS repos use the normal path. The old `HF_HUB_ENABLE_HF_TRANSFER` is deprecated/ignored.
+- **`huggingface_hub` is unpinned on purpose — and don't plan on resume.** No tested version resumes a killed download in this environment, verified empirically with `unsloth/Qwen3.8-Flash-Next-GGUF` (an LFS repo, despite the CDN path saying `xet-bridge`): the CDN honors `Range` (206), but on resume the 1.12.0 client truncated a 2.3 GB `{etag}.incomplete` partial and restarted from 0 (hf's "server ignored Range" self-destruct), and 1.30.0 (PR #4228) is worse — random per-attempt `{uuid}.incomplete` names plus a `finally` that deletes the partial on clean failure. A killed download therefore re-fetches its in-flight shards; size stalls accordingly. `process_model` sweeps stale `.incomplete` files (untouched >10 min) in the repo's `blobs/` dir before each download so orphans from kills don't accumulate. If a specific hf release breaks the app, pin the working version in requirements.txt.
+- **A sharded quant must be complete before sync links it.** `sync_system` marks a config `missing` if the snapshot has any but all of shards `1..N` (declared in the `-NNNNN-of-MMMMM` names) — llama-server loads the whole series from shard 1, so a partial set would serve a truncated model. Likewise `setup_model` re-triggers a download when the prior status is `missing` **or** `error` (redeploying a failed config used to silently write `ready` and serve whatever partial shards were on disk).
 - **`save_state` is atomic** (temp file + `os.replace`). Required because the 1 Hz progress writer and the 1 Hz WebSocket broadcaster's reader race — a non-atomic rewrite caused torn reads → empty config list → UI flicker.
 - **File-glob precision**: download patterns anchor the tag to a separator (`*mmproj*[-._]F16.gguf`) so `F16` doesn't also pull `BF16`. `pre_flight_size`/`sync` already use `QUANT_REGEX` (which requires a `[-._]` prefix), so keep download globs consistent or sizes won't match.
 - **Revision pinning**: state stores resolved commit SHAs, not branches. Upstream `main` advances don't break pinned models. After a download completes, `refs/main` is updated to point to the downloaded SHA so `scan_cache_dir` can find it.
@@ -85,6 +87,107 @@ running 15-45x slower than it should. Both are invisible to short-prompt smoke t
 When changing any serving flag, benchmark with a >40k-token prompt and read `prompt eval time`
 *and* `eval time` from the llama-swap logs — not just wall clock on a short request.
 
+3. **`q5_0`/`q5_1` KV cache with `-fa on` collapses prompt processing.** Measured on
+   Qwen3.8-27B: switching only `--cache-type-k/v` from `q8_0` to `q5_1` took prompt eval from
+   ~1010 tok/s to **11 tok/s** (~100x), with 2.3 GB VRAM still free — so it is not a memory
+   problem, it is a missing flash-attention kernel falling back to a slow path. `q8_0` and
+   `q4_0` both keep full speed. Do not reach for q5 to free headroom; use `q4_0`.
+
+### Reasoning control: server flags vs per-request (measured)
+
+`--reasoning on` and `--reasoning off` are **hard overrides** — a server started with either
+ignores per-request `reasoning_effort` entirely. Only omitting the flag (default `auto`) leaves
+the client in control. Measured on Qwen3.8-27B, "What is 17*23?", reasoning chars / completion
+tokens:
+
+| server | `reasoning_effort` omitted | `none` | `low` | `xhigh` |
+|---|---|---|---|---|
+| *(no flag)* | 139 / 52 | **0 / 4** | 85 / 57 | 114 / 63 |
+| `--reasoning on` | thinks | **129 / 50** (ignored) | 110 / 62 | 116 / 47 |
+| `--reasoning off` | 0 / 4 | 0 / 4 | **0 / 4** (ignored) | **0 / 4** (ignored) |
+
+- `--reasoning-effort LEVEL` sets a *soft* default the request **can** override — unlike
+  `--reasoning`. But `--reasoning-effort none` is a trap: requests that name a level work, while
+  a request that **omits** the field returns **HTTP 500** from the template. Don't use it.
+- With no flag, an omitting client gets the template default (`xhigh`) — the slowest mode.
+
+**Request-level `chat_template_kwargs` is NOT deprecated; only the CLI flag is.** The binary
+carries exactly one such string — `Setting 'enable_thinking' via --chat-template-kwargs is
+deprecated` — and sending `chat_template_kwargs` in a **request** logs no warning. Measured with
+no server flag: `{"enable_thinking":false}` -> 0/4 (works), `{"enable_thinking":true}` -> thinks,
+`{"reasoning_effort":"low"}` -> 115/62, `{"reasoning_effort":"none"}` -> **HTTP 500**.
+
+**Two clients, one server, no compromise.** Home Assistant (`skye-harris/hass_local_openai_llm`,
+llama.cpp server type) sends `chat_template_kwargs {enable_thinking:false}` and gets instant
+non-thinking replies (verified: 1.07 s end-to-end). opencode sends top-level `reasoning_effort`
+per variant and gets full control. So the served config carries **no** `--reasoning` flag —
+do not re-add one, it would silently disable opencode's reasoning variants.
+
+Durability note: top-level `reasoning_effort` is the first-class API and the safe long-term
+choice; `enable_thinking` is a template-variable idiom that could plausibly follow the CLI flag
+into deprecation. That integration only exposes `reasoning_effort` for its *DeepSeek* server
+type, so HA depends on the idiom for now. Failure signature: the voice assistant starts thinking.
+
+### Measured: speculative decoding on Qwen3.8-27B (RTX 3090, 24 GB, ~39k-token prompt)
+
+Generation tok/s. "prose" = write an explanation (nothing to copy); "copy" = reproduce a
+function from the context with one rename (the agentic/code-editing case).
+
+| spec-type | KV | ctx | prose | copy |
+|---|---|---|---|---|
+| `none` | q8_0 | 128k | 33.6 | — |
+| `ngram-mod` only | q8_0 | 128k | 33.7 | 56.8 |
+| `draft-mtp` only | q8_0 | 128k | 59.5 | — |
+| **`draft-mtp,ngram-mod`** | **q8_0** | **128k** | **63.1** | **214.9** |
+| `draft-dflash` only | q4_0 | 128k | 44.0 | 71.5 |
+| `draft-dflash,ngram-mod` | q4_0 | 128k | 44.0 | 187.1 |
+
+- The two drafters are **complementary**: MTP pays off on novel text, ngram-mod only when
+  output repeats the context — but then it is the single biggest lever (33.7 -> 214.9).
+- `--spec-draft-n-max 4` is the optimum for the MTP head. 3 ties it; **6 is a regression**
+  (59.6 -> 51.1) because acceptance falls 0.64 -> 0.48 — the head drafts past its reliable
+  depth and the wasted tokens cost more than the extra hits earn.
+- **`--spec-ngram-mod-n-match 12` beats the default 24**: copy 166 -> 230 tok/s, warm prose
+  89 -> 154, with no cold-prose regression. Plateaus at 8-12. Defaults are n-min 48 /
+  n-max 64 / n-match 24; only n-match is worth changing.
+- **q8_0 -> q4_0 KV costs ~5% on novel text and nothing else** (controlled A/B, same payload
+  and 128k ctx, 2 runs per arm, acceptance byte-identical across repeats): prose 62.7 -> 59.5
+  tok/s, entirely from MTP draft acceptance 0.673 -> 0.630 (mean draft len 3.69 -> 3.51) —
+  the draft head reads the same lossier KV, so more drafts get rejected. Prompt eval is
+  unchanged (~1085 tok/s both) and copy-heavy is unchanged with **byte-identical** acceptance
+  (0.81871), because ngram-mod drafts are verbatim copies from context. Saves 2.0 GB
+  (23778 -> 21730 MiB). Speed only — this says nothing about the output-quality cost of
+  128k of q4_0 KV. Keep q8_0 while it fits; q4_0 is the fallback for headroom.
+### DFlash2 on this box: works, roughly ties MTP, not worth the swap
+
+`z-lab/Qwen3.8-27B-DFlash2-GGUF` loads and runs (`draft-dflash`, block_size 8, taps target
+layers 5/19/33/47/61). Head-to-head at **identical 64k ctx / q8_0 KV**, both with ngram-mod:
+
+| config | prose | copy | VRAM |
+|---|---|---|---|
+| **draft-mtp,ngram-mod n-max 4** | **61.4** | **213.0** | 20962 MiB |
+| draft-dflash,ngram-mod n-max 5 | 59.9 | 198.7 | 21294 MiB |
+
+MTP wins by ~2.5% (prose) / ~7% (copy) and uses less VRAM. Close, but no reason to switch.
+
+Two traps that make DFlash2 look far worse than it is — **both bit the first measurement here**:
+
+1. **`--spec-draft-n-max 7` (the model card's value) is past the peak. Use 5.** At 64k/q8_0:
+   n=5 gives prose 60.6 / acceptance 0.595; n=7 gives 56.1 / 0.502. Same failure shape as the
+   MTP head at n-max 6 — drafting past the reliable depth costs more than the extra hits earn.
+2. **Don't benchmark it on q4_0 KV.** DFlash2's compute buffer needs ~770 MB more than MTP's,
+   so 128k/q8_0 OOMs and it is tempting to drop KV precision to fit. That stacks the KV
+   acceptance penalty on top, and the result is not a measurement of DFlash2.
+
+**Why the advertised 1.96x-3.43x doesn't materialize here.** Those come from A100/H200 running
+SGLang/vLLM at BF16, or an RTX PRO 6000 Blackwell (37.8 GB peak) at f16 KV and 256k ctx — the
+gain also scales with context depth (1.59x -> 3.55x). On consumer Ampere against a **Q4_K_M**
+target the drafter is the problem: it is BF16-trained and conditions on target hidden states
+that shift under Q4 weight quantization, breaking drafter-verifier alignment. An independent
+RTX 3090 test on Qwen3.6-35B-A3B-Q4 measured DFlash at **-44.6% vs baseline** (100% acceptance,
+still slower). Our milder result reflects a matched target/draft pair. Revisit on a bigger card
+where f16 KV and deep context are affordable.
+
 **Reasoning effort is the biggest latency lever on Qwen3.8**, not any serving flag. Its chat
 template defaults to `xhigh` (`reasoning_effort|default('xhigh')`) — the *maximum* level — so any
 request omitting the field opts into the slowest mode. On a 22k agentic prompt that burned a
@@ -108,15 +211,21 @@ Two knobs worth knowing beyond the gotchas:
 See README "Performance Tuning" for the measured tables, the tuning dead-ends list, and the two
 Qwen3.8-27B reference configs (vision / no-vision).
 
-## MTP (Multi-Token Prediction)
+## Draft heads (MTP / EAGLE3 / DFlash2 / DSpark)
 
-Speculative decoding via llama.cpp's `--spec-type draft-mtp`. Three distribution patterns, handled simply:
+Speculative decoding via llama.cpp's `--spec-type draft-*`. Three distribution patterns, all managed:
 
 1. **Grafted** (head baked into the quant, e.g. `unsloth/Qwen3.6-27B-MTP-GGUF`): the deploy form detects an `mtp` token in the repo name and auto-injects `spec-type: draft-mtp` + `spec-draft-n-max` into the params JSON. Delete them there to disable.
 2. **Separate head, same repo** (e.g. gemma-4's `mtp-gemma-4-31B-it.gguf`): `/api/quants` returns a `heads` list (detected by `is_mtp_head_file`, excluded from quants). The form shows a draft-head dropdown (mmproj-style). On deploy, `mtp_head` (rfilename) is stored in state; `download.py` fetches it, `sync.py` symlinks it to `{name}-mtp-head.gguf` and passes `--model-draft` (+ `--spec-type draft-mtp` if not already in params, skipping any `model-draft`/`md` in params).
-3. **Separate head, different repo**: not managed. Users deploy the head repo as its own config and copy its served symlink path (shown on each Disk Storage config card) into the main model's `model-draft` param by hand.
+3. **Separate head, different repo** (e.g. `z-lab/Qwen3.8-27B-DFlash2-GGUF`): managed. The form has a "Head repo" box — enter a repo, hit Load, and its heads populate the same dropdown. State gains `mtp_head_repo` + `mtp_head_revision` (pinned to a SHA of its own, so an upstream push can't swap the head under a pinned config). `download.py` fetches it with a second `snapshot_download`, `sync.py` resolves it against that repo's snapshot, and the served symlink/`--model-draft` are identical to case 2. Empty `mtp_head_repo` means "same repo as the quant", which is what every pre-existing config in state.json means.
 
-Notes: the grafted heuristic keys on an `mtp` token in the **repo name**, which misses repos that graft the head in without saying so — `unsloth/Qwen3.8-27B-GGUF` ships `blk.64.nextn.*` inside the main quant yet also publishes a redundant `MTP/mtp-*.gguf`. Selecting that head wires up a pointless `--model-draft` costing ~1.3 GB VRAM. Detect with `head -c 120M model.gguf | strings -n 5 | grep -c nextn`. `mtp_head` only forces a re-download when it's a *new non-empty* head (removing one just drops `--model-draft` on the next sync). The grafted heuristic only gates auto-injection of flags; the head dropdown is driven by real file detection.
+**Both prune passes must know about the head repo.** A cross-repo head repo holds *only* the head, so it is referenced by nothing else in state: `in_use_revisions()` must include `(mtp_head_repo, mtp_head_revision)`, and the second-pass orphan **repo-dir** sweep in `prune_unreferenced_revisions()` must include `mtp_head_repo` in `expected_dirs`. Missing either one deletes the head seconds after it downloads, leaving a dangling served symlink and `failed to load model ... (No such file or directory)` at serve time. Both are covered by tests in `test_cache.py`.
+
+`is_mtp_head_file` must match every head family (`MTP_HEAD_HINTS` includes `dflash`/`dspark`/`eagle`). An unmatched head is a double failure: it leaks into the **quant** list in `/api/quants`, and — because heads are commonly named `...-DFlash2-Q4_K_M.gguf` — `prune_unreferenced_files` classifies it as a stale quant variant and deletes it.
+
+Notes: the grafted heuristic keys on an `mtp` token in the **repo name**, which misses repos that graft the head in without saying so — `unsloth/Qwen3.8-27B-GGUF` ships `blk.64.nextn.*` inside the main quant yet also publishes a separate `MTP/mtp-*.gguf`. Detect with `head -c 120M model.gguf | strings -n 5 | grep -c nextn`.
+
+**The separate head is NOT redundant for Qwen3.8-27B — measured.** This build logs `model has unused tensor blk.64.nextn.* -- ignoring` and does not draft from the grafted tensors: `--spec-type draft-mtp` with **no** `--model-draft` runs at the un-accelerated baseline (33.6 tok/s, no `draft acceptance` line ever printed). Supplying the 1.3 GB head takes the same workload to 59.5 tok/s. Do not "save VRAM" by dropping it. A `spec-type` naming a draft-* drafter with no `--model-draft` is silently a no-op, not an error — the only symptom is a missing acceptance line in the logs. `mtp_head` only forces a re-download when it's a *new non-empty* head (removing one just drops `--model-draft` on the next sync). The grafted heuristic only gates auto-injection of flags; the head dropdown is driven by real file detection.
 
 ## Frontend Module Structure
 The inline JS (~700 lines) has been modularized into 9 files loaded via `<script>` tags:
