@@ -20,12 +20,13 @@ from backend.api import (
     get_quants,
     set_power,
     setup_model,
+    setup_strata,
     toggle_rpc,
     api_get_commits,
     api_get_branches,
     websocket_endpoint,
 )
-from backend.models import ModelSetup, PowerLimitReq, RevisionDeleteReq, RpcModeReq
+from backend.models import ModelSetup, PowerLimitReq, RevisionDeleteReq, RpcModeReq, StrataSetup
 from backend.state import iter_configs, load_state, save_state
 from backend.sync import sync_system
 from backend.websocket import manager
@@ -170,6 +171,11 @@ async def api_revision_delete(req: RevisionDeleteReq):
 @app.post("/api/setup")
 async def api_setup(req: ModelSetup, background_tasks: BackgroundTasks):
     return await setup_model(req, background_tasks)
+
+
+@app.post("/api/strata")
+async def api_strata(req: StrataSetup):
+    return await setup_strata(req)
 
 
 @app.delete("/api/configs/{symlink_name}")

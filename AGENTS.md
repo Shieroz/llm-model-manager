@@ -68,6 +68,14 @@ LLAMA_BACKEND=openvino ./up.sh
 - `restart_llama_swap` stops containers labelled `llm-model-manager.radiance=1` first: they are siblings, not children.
 - Tests: `src/backend/tests/test_gpu_radiance.py`.
 
+## Strata backend
+- `backend: strata` configs run [Strata](https://github.com/Niko1221/Strata) (AMD HIP) as a sibling container from llama-swap (`strata_entry` in `sync.py`), like radiance. Strata downloads and prepares its own model, so a strata config names a saved Strata **preset**, not a HF repo: no snapshot lookup, no download, `repo`/`revision` empty.
+- Register one with `POST /api/strata` (`{"name", "preset", "label"}`); the HF form (`/api/setup`, `BACKENDS`) does not take it. UI cards show Delete only.
+- Needs `docker-compose.strata.yml` in `COMPOSE_FILE`: `STRATA_DATA_HOST` (host path of Strata's `/data`, default `${MODELS}/strata`), `STRATA_IMAGE`, `STRATA_GPU`, `STRATA_GROUPS`. Unset `STRATA_DATA_HOST` turns the backend off.
+- The preset is made once by `/etc/komodo/stacks/strata/prepare.sh` (keyless: llama-swap can't add an Authorization header; `STRATA_ALLOWED_HOSTS=*` because llama-swap passes the client's Host through). The container publishes no port.
+- `restart_llama_swap` stops `llm-model-manager.strata=1` containers too (`docker stop -t 120`: the engine drains on SIGTERM).
+- Tests: `src/backend/tests/test_strata.py`.
+
 ## GPU power limits
 - `src/backend/power.py` + `src/frontend/js/power.js`: the "GPU Power Limit" panel sets each card's hwmon `power1_cap` (microwatts) via `GET/POST /api/power` (`{"gpu": "r9700", "watts": 210}`; `watts: null` resets to `power1_cap_default`).
 - Needs `docker-compose.power.yml` in `COMPOSE_FILE`: mounts host `/sys` rw at `/host/sys` (`POWER_SYSFS`) and passes `GPU_PCI`. Cards are found by PCI address, not `cardN`.

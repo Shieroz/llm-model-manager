@@ -8,9 +8,9 @@ from fastapi import BackgroundTasks, HTTPException, WebSocket, WebSocketDisconne
 
 from backend import config as cfg
 from backend.cache import scan_cache, prune_unreferenced_revisions
-from backend.config import BACKEND_RADIANCE, BACKENDS, GPU_ALL, QUANT_REGEX, RADIANCE_EXT
+from backend.config import BACKEND_RADIANCE, BACKEND_STRATA, BACKENDS, GPU_ALL, QUANT_REGEX, RADIANCE_EXT
 from backend.hf_hub import get_branches, get_commits, pre_flight_size, resolve_sha
-from backend.models import ModelSetup, PowerLimitReq, RevisionDeleteReq, RpcModeReq
+from backend.models import ModelSetup, PowerLimitReq, RevisionDeleteReq, RpcModeReq, StrataSetup
 from backend.state import format_bytes, iter_configs, load_state, save_state
 from backend.sync import SAFE_ARG, radiance_args, sync_system
 from backend.websocket import manager
@@ -161,7 +161,34 @@ async def get_gpus():
             "enabled": bool(cfg.MODELS_HOST),
             "gpu": cfg.RADIANCE_GPU if cfg.RADIANCE_GPU in cfg.GPUS else GPU_ALL,
         },
+        "strata": {
+            "enabled": bool(cfg.STRATA_DATA_HOST),
+            "gpu": cfg.STRATA_GPU if cfg.STRATA_GPU in cfg.GPUS else GPU_ALL,
+        },
     }
+
+
+# --- API: Strata ---
+async def setup_strata(req: StrataSetup):
+    """Register a Strata preset as a llama-swap model. Strata downloads and prepares its model
+    itself (stacks/strata/prepare.sh), so nothing is downloaded here."""
+    if not cfg.STRATA_DATA_HOST:
+        raise HTTPException(status_code=400, detail="strata backend is off: set STRATA_DATA_HOST (add docker-compose.strata.yml).")
+    name, preset = req.name.strip(), req.preset.strip()
+    if not SAFE_ARG.match(name) or not SAFE_ARG.match(preset):
+        raise HTTPException(status_code=400, detail="strata names and presets may only use letters, digits and _./:=,+@-.")
+    state = load_state()
+    existing = state.get(name)
+    if existing and existing.get("backend") != BACKEND_STRATA:
+        raise HTTPException(status_code=409, detail=f"A {existing.get('backend') or 'llama'} config named '{name}' exists already.")
+    state[name] = {
+        "repo": "", "quant": req.label.strip() or preset, "mmproj": "", "revision": "",
+        "params": {"preset": preset}, "status": "ready", "backend": BACKEND_STRATA,
+        "gpu": cfg.STRATA_GPU if cfg.STRATA_GPU in cfg.GPUS else GPU_ALL,
+    }
+    save_state(state)
+    sync_system(state)
+    return {"status": f"Strata preset '{preset}' served as '{name}'."}
 
 
 # --- API: GPU power limits ---

@@ -168,12 +168,14 @@ class TestRadiance:
     @patch("backend.sync.docker_sdk")
     def test_restart_stops_radiance_first(self, mock_docker):
         client = MagicMock()
-        running = MagicMock()
-        client.containers.list.return_value = [running]
+        rad_box, strata_box = MagicMock(), MagicMock()
+        client.containers.list.side_effect = lambda filters: {
+            "llm-model-manager.radiance=1": [rad_box], "llm-model-manager.strata=1": [strata_box],
+        }[filters["label"]]
         mock_docker.from_env.return_value = client
         restart_llama_swap()
-        client.containers.list.assert_called_once_with(filters={"label": "llm-model-manager.radiance=1"})
-        running.stop.assert_called_once_with(timeout=60)
+        rad_box.stop.assert_called_once_with(timeout=60)
+        strata_box.stop.assert_called_once_with(timeout=120)
         client.containers.get.return_value.restart.assert_called_once()
 
 
@@ -208,8 +210,10 @@ def setup_req(**kw):
 class TestValidatePlacement:
     @pytest.fixture(autouse=True)
     def gpus(self):
+        # dev.sh test loads .env, so pin every backend setting get_gpus reports.
         with patch("backend.config.GPUS", GPUS), patch("backend.config.RADIANCE_GPU", "r9700"), \
-                patch("backend.config.MODELS_HOST", "/opt/models"):
+                patch("backend.config.MODELS_HOST", "/opt/models"), \
+                patch("backend.config.STRATA_DATA_HOST", ""), patch("backend.config.STRATA_GPU", ""):
             yield
 
     def test_radiance_forced_onto_its_gpu(self):
@@ -239,4 +243,5 @@ class TestValidatePlacement:
         assert await get_gpus() == {
             "gpus": [{"name": "r9700", "device": "Vulkan0"}, {"name": "b50", "device": "Vulkan1"}],
             "radiance": {"enabled": True, "gpu": "r9700"},
+            "strata": {"enabled": False, "gpu": "all"},
         }

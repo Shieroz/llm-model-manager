@@ -15,6 +15,12 @@ class ModelSetup(BaseModel):
     gpu: str = "all"  # a GPUS name, or "all"
 
 
+class StrataSetup(BaseModel):
+    name: str  # the llama-swap model id
+    preset: str  # a Strata preset saved by stacks/strata/prepare.sh
+    label: str = ""  # shown in the UI, e.g. "Qwen3.8-Flash-Next IQ3_XXS"
+
+
 class RevisionDeleteReq(BaseModel):
     repo: str
     revision: str

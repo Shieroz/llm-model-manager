@@ -86,6 +86,21 @@ Pick **radiance** as the backend (a repo of `.rad` files only selects it by itse
 card the same way llama.cpp configs do. The override mounts the docker socket into llama-swap,
 which gives it root on the host.
 
+## Strata Backend
+
+[Strata](https://github.com/Niko1221/Strata) runs Qwen3.8-Flash-Next packs on AMD cards (HIP). Strata downloads and
+prepares its own model, so prepare a preset first (`/etc/komodo/stacks/strata/prepare.sh`), then add
+`docker-compose.strata.yml` to `COMPOSE_FILE` and register the preset:
+
+```bash
+STRATA_GPU=r9700   # the GPUS entry Strata runs on (data dir: STRATA_DATA, default ${MODELS}/strata)
+curl -X POST http://localhost:8000/api/strata -H 'Content-Type: application/json' \
+  -d '{"name": "Qwen3.8-Flash-Next-IQ3_XXS-Strata", "preset": "llm", "label": "IQ3_XXS"}'
+```
+
+llama-swap starts it as a sibling container on `llm-llama-net` (the override mounts the docker socket into llama-swap,
+which gives it root on the host) and stops it on swap.
+
 ## RPC Mode
 
 Enable RPC mode to combine GPU power across multiple machines. Only models with `"rpc": true` in their parameters are synced when RPC mode is active. Toggle via the RPC Mode switch in the UI or:
