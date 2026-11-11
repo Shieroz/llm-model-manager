@@ -1,3 +1,5 @@
+from typing import Optional
+
 from pydantic import BaseModel
 
 
@@ -20,3 +22,8 @@ class RevisionDeleteReq(BaseModel):
 
 class RpcModeReq(BaseModel):
     enabled: bool
+
+
+class PowerLimitReq(BaseModel):
+    gpu: str  # a GPU_PCI name, e.g. "r9700"
+    watts: Optional[int] = None  # None resets the card to its factory default

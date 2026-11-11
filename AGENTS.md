@@ -68,6 +68,13 @@ LLAMA_BACKEND=openvino ./up.sh
 - `restart_llama_swap` stops containers labelled `llm-model-manager.radiance=1` first: they are siblings, not children.
 - Tests: `src/backend/tests/test_gpu_radiance.py`.
 
+## GPU power limits
+- `src/backend/power.py` + `src/frontend/js/power.js`: the "GPU Power Limit" panel sets each card's hwmon `power1_cap` (microwatts) via `GET/POST /api/power` (`{"gpu": "r9700", "watts": 210}`; `watts: null` resets to `power1_cap_default`).
+- Needs `docker-compose.power.yml` in `COMPOSE_FILE`: mounts host `/sys` rw at `/host/sys` (`POWER_SYSFS`) and passes `GPU_PCI`. Cards are found by PCI address, not `cardN`.
+- Only cards that report `power1_cap_min`/`max` are writable (amdgpu R9700: 210-300 W). xe (B50) shows read-only.
+- Caps reset on reboot; chosen values live in `/models/served/power.json` and are re-applied in the lifespan hook.
+- Tests: `src/backend/tests/test_power.py` (fake sysfs tree).
+
 ## RPC Mode
 
 Toggle via `/api/rpc_mode` — only models with `"rpc": true` in their params are synced when RPC mode is active. Filtered view in the UI shows RPC or Local configs based on the toggle state.

@@ -10,7 +10,7 @@ from backend import config as cfg
 from backend.cache import scan_cache, prune_unreferenced_revisions
 from backend.config import BACKEND_RADIANCE, BACKENDS, GPU_ALL, QUANT_REGEX, RADIANCE_EXT
 from backend.hf_hub import get_branches, get_commits, pre_flight_size, resolve_sha
-from backend.models import ModelSetup, RevisionDeleteReq, RpcModeReq
+from backend.models import ModelSetup, PowerLimitReq, RevisionDeleteReq, RpcModeReq
 from backend.state import format_bytes, iter_configs, load_state, save_state
 from backend.sync import SAFE_ARG, radiance_args, sync_system
 from backend.websocket import manager
@@ -162,6 +162,26 @@ async def get_gpus():
             "gpu": cfg.RADIANCE_GPU if cfg.RADIANCE_GPU in cfg.GPUS else GPU_ALL,
         },
     }
+
+
+# --- API: GPU power limits ---
+async def get_power():
+    from backend import power
+    return power.status()
+
+
+async def set_power(req: PowerLimitReq):
+    from backend import power
+    try:
+        gpu = power.set_limit(req.gpu, req.watts)
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except OSError as e:
+        log.error(f"Writing power limit for {req.gpu} failed: {e}")
+        raise HTTPException(status_code=500, detail=f"sysfs write failed: {e}")
+    return {"status": f"{req.gpu} power limit set to {gpu['cap_w']} W", "gpu": gpu}
 
 
 def validate_placement(req: ModelSetup) -> None:

@@ -16,14 +16,16 @@ from backend.api import (
     delete_revision,
     get_gpus,
     get_local_models,
+    get_power,
     get_quants,
+    set_power,
     setup_model,
     toggle_rpc,
     api_get_commits,
     api_get_branches,
     websocket_endpoint,
 )
-from backend.models import ModelSetup, RevisionDeleteReq, RpcModeReq
+from backend.models import ModelSetup, PowerLimitReq, RevisionDeleteReq, RpcModeReq
 from backend.state import iter_configs, load_state, save_state
 from backend.sync import sync_system
 from backend.websocket import manager
@@ -48,6 +50,10 @@ async def lifespan(app: FastAPI):
 
     prune_unreferenced_revisions(state)
     sync_system(state, restart=False)
+
+    # sysfs power caps reset on host reboot; put the saved ones back.
+    from backend.power import apply_saved
+    apply_saved()
 
     resumed = 0
     for name, data in iter_configs(state):
@@ -139,6 +145,16 @@ async def api_models():
 @app.get("/api/gpus")
 async def api_gpus():
     return await get_gpus()
+
+
+@app.get("/api/power")
+async def api_power():
+    return await get_power()
+
+
+@app.post("/api/power")
+async def api_power_set(req: PowerLimitReq):
+    return await set_power(req)
 
 
 @app.post("/api/rpc_mode")
