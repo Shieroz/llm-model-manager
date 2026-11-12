@@ -21,12 +21,15 @@ from backend.api import (
     set_power,
     setup_model,
     setup_strata,
+    strata_apply,
+    strata_job,
+    strata_presets,
     toggle_rpc,
     api_get_commits,
     api_get_branches,
     websocket_endpoint,
 )
-from backend.models import ModelSetup, PowerLimitReq, RevisionDeleteReq, RpcModeReq, StrataSetup
+from backend.models import ModelSetup, PowerLimitReq, RevisionDeleteReq, RpcModeReq, StrataApply, StrataSetup
 from backend.state import iter_configs, load_state, save_state
 from backend.sync import sync_system
 from backend.websocket import manager
@@ -176,6 +179,21 @@ async def api_setup(req: ModelSetup, background_tasks: BackgroundTasks):
 @app.post("/api/strata")
 async def api_strata(req: StrataSetup):
     return await setup_strata(req)
+
+
+@app.get("/api/strata/presets")
+async def api_strata_presets():
+    return await strata_presets()
+
+
+@app.get("/api/strata/job")
+async def api_strata_job():
+    return await strata_job()
+
+
+@app.post("/api/strata/apply")
+async def api_strata_apply(req: StrataApply):
+    return await strata_apply(req)
 
 
 @app.delete("/api/configs/{symlink_name}")

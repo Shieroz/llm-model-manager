@@ -98,6 +98,9 @@ curl -X POST http://localhost:8000/api/strata -H 'Content-Type: application/json
   -d '{"name": "Qwen3.8-Flash-Next-IQ3_XXS-Strata", "preset": "llm", "label": "IQ3_XXS"}'
 ```
 
+The **Strata Settings** panel shows each preset's choices (context, parallel requests, pictures, KV format, drafter,
+tuning, advanced engine settings) and applies changes: it stops the model, saves the preset and starts it once to check.
+
 llama-swap starts it as a sibling container on `llm-llama-net` (the override mounts the docker socket into llama-swap,
 which gives it root on the host) and stops it on swap.
 

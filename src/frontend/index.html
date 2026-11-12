@@ -147,6 +147,12 @@
                 <div id="powerList" class="space-y-3"></div>
                 <p id="powerMsg" class="text-xs mt-2"></p>
             </div>
+            <div id="strataPanel" class="hidden bg-gray-800 p-4 rounded-lg shadow-lg border border-gray-700 mb-4 shrink-0">
+                <h2 class="text-lg font-bold text-orange-400 mb-2">Strata Settings</h2>
+                <div id="strataList" class="space-y-3"></div>
+                <div id="strataJob" class="mt-3"></div>
+                <p id="strataMsg" class="text-xs mt-2"></p>
+            </div>
             <div class="flex flex-col sm:flex-row sm:justify-between sm:items-end mb-4 gap-4 shrink-0">
                 <div class="flex items-center gap-4">
                     <h2 class="text-2xl font-bold text-green-400">Active Configurations</h2>
@@ -178,12 +184,14 @@
     <script src="/js/ws.js"></script>
     <script src="/js/form.js"></script>
     <script src="/js/power.js"></script>
+    <script src="/js/strata.js"></script>
     <script src="/js/app.js"></script>
     <script>
         App.init();
         Ws.connect();
         LocalModels.fetch();
         Power.init();
+        Strata.init();
     </script>
 </body>
 </html>

@@ -32,7 +32,8 @@ class TestStrataSync:
         cfg, state = run_sync(tmp_state_dir, [strata("qwen-flash")])
         entry = cfg["models"]["qwen-flash"]
         cmd = entry["cmd"]
-        assert cmd.startswith("sh -c 'docker rm -f strata-qwen-flash >/dev/null 2>&1; exec docker run --rm ")
+        assert cmd.startswith("sh -c 'while [ -n \"$(docker ps -q -f name=^strata-prepare$)\" ]; do sleep 5; done; "
+                              "docker rm -f strata-qwen-flash >/dev/null 2>&1; exec docker run --rm ")
         for part in ("--name strata-qwen-flash", "--label llm-model-manager.strata=1", "--network llm-llama-net",
                      "--device /dev/kfd --device /dev/dri", "--group-add 992 --group-add 44",
                      "--ulimit memlock=-1:-1", "--shm-size 2g", "-e PRESET=llm", f"-v {DATA}:/data",

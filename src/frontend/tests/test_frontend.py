@@ -26,9 +26,10 @@ class TestHtmlStructure:
             "/js/ws.js",
             "/js/form.js",
             "/js/power.js",
+            "/js/strata.js",
             "/js/app.js",
         ]
-        assert len(srcs) == 10, f"Expected 10 script tags, found {len(srcs)}"
+        assert len(srcs) == 11, f"Expected 11 script tags, found {len(srcs)}"
         for src in expected:
             assert src in srcs, f"Missing script: {src}"
 
@@ -42,6 +43,7 @@ class TestHtmlStructure:
         assert "Ws.connect()" in init_text
         assert "LocalModels.fetch()" in init_text
         assert "Power.init()" in init_text
+        assert "Strata.init()" in init_text
 
     def test_form_elements_exist(self, html):
         """Verify all form input elements are present."""

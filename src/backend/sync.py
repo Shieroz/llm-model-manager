@@ -145,9 +145,12 @@ def strata_entry(name: str, params: dict) -> dict:
         raise ValueError(f"unsafe characters in strata command: {bad}")
     # The one token SAFE_ARG can't pass: quoted, so the sh -c below doesn't glob it.
     inner = " ".join(run + ['-e "STRATA_ALLOWED_HOSTS=*"', cfg.STRATA_IMAGE])
+    # A settings change (strata.apply / prepare.sh) runs the engine in strata-prepare: wait for it
+    # rather than fight it for the card.
+    wait = 'while [ -n "$(docker ps -q -f name=^strata-prepare$)" ]; do sleep 5; done'
     return {
         # A container left over from a llama-swap crash would block the name; remove it first.
-        "cmd": f"sh -c 'docker rm -f {container} >/dev/null 2>&1; exec {inner} >/proc/1/fd/1 2>&1'",
+        "cmd": f"sh -c '{wait}; docker rm -f {container} >/dev/null 2>&1; exec {inner} >/proc/1/fd/1 2>&1'",
         # The engine drains and frees the card on SIGTERM; a big model needs more than Docker's 10 s.
         "cmdStop": f"docker stop -t 120 {container}",
         "proxy": f"http://{container}:{STRATA_PORT}",

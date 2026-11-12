@@ -74,7 +74,8 @@ LLAMA_BACKEND=openvino ./up.sh
 - Needs `docker-compose.strata.yml` in `COMPOSE_FILE`: `STRATA_DATA_HOST` (host path of Strata's `/data`, default `${MODELS}/strata`), `STRATA_IMAGE`, `STRATA_GPU`, `STRATA_GROUPS`. Unset `STRATA_DATA_HOST` turns the backend off.
 - The preset is made once by `/etc/komodo/stacks/strata/prepare.sh` (keyless: llama-swap can't add an Authorization header; `STRATA_ALLOWED_HOSTS=*` because llama-swap passes the client's Host through). The container publishes no port.
 - `restart_llama_swap` stops `llm-model-manager.strata=1` containers too (`docker stop -t 120`: the engine drains on SIGTERM).
-- Tests: `src/backend/tests/test_strata.py`.
+- **Strata Settings panel** (`src/backend/strata.py`, `src/frontend/js/strata.js`): `GET /api/strata/presets` reads the presets with a one-off `strata launch --list-presets` container (api_key is never returned); `POST /api/strata/apply` stops the served Strata model and starts `strata launch --preset P ... --save-preset P` in a container named `strata-prepare` (the same name prepare.sh uses, so one run at a time); `GET /api/strata/job` gives its state and log tail. The llama-swap entry waits while `strata-prepare` runs. Advanced settings go through `--set KEY=VALUE` (merged into the preset's `extra`; `off` removes a flag).
+- Tests: `src/backend/tests/test_strata.py`, `test_strata_settings.py`.
 
 ## GPU power limits
 - `src/backend/power.py` + `src/frontend/js/power.js`: the "GPU Power Limit" panel sets each card's hwmon `power1_cap` (microwatts) via `GET/POST /api/power` (`{"gpu": "r9700", "watts": 210}`; `watts: null` resets to `power1_cap_default`).
