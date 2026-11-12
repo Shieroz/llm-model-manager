@@ -8,7 +8,7 @@ import json
 
 from contextlib import asynccontextmanager
 from fastapi import BackgroundTasks, FastAPI, WebSocket
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.api import (
@@ -29,6 +29,7 @@ from backend.api import (
     api_get_branches,
     websocket_endpoint,
 )
+from backend.ui import versioned_index
 from backend.models import ModelSetup, PowerLimitReq, RevisionDeleteReq, RpcModeReq, StrataApply, StrataSetup
 from backend.state import iter_configs, load_state, save_state
 from backend.sync import sync_system
@@ -103,10 +104,21 @@ app.mount("/static", StaticFiles(directory=os.path.join(_frontend_dir, "static")
 app.mount("/js", StaticFiles(directory=os.path.join(_frontend_dir, "js")), name="js")
 
 
+@app.middleware("http")
+async def revalidate_ui(request, call_next):
+    """The page, its JS and CSS change with every rebuild: make browsers check them (ETag, so a
+    304 when unchanged) instead of guessing a cache lifetime and showing an old layout."""
+    response = await call_next(request)
+    path = request.url.path
+    if path == "/" or path.startswith(("/js/", "/static/")):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 # --- UI Routes ---
 @app.get("/")
 async def serve_ui():
-    return FileResponse(os.path.join(_frontend_dir, "index.html"))
+    return HTMLResponse(versioned_index(_frontend_dir), headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/favicon.ico", include_in_schema=False)

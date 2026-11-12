@@ -15,7 +15,7 @@ class TestHtmlStructure:
     def test_all_script_tags_present(self, html):
         """Verify all modular JS files are loaded."""
         scripts = html.find_all("script", src=True)
-        srcs = [s["src"] for s in scripts if s["src"].startswith("/js/")]
+        srcs = [s["src"].split("?")[0] for s in scripts if s["src"].startswith("/js/")]  # ?v=<hash> cache stamp
         expected = [
             "/js/state.js",
             "/js/utils.js",
@@ -217,7 +217,7 @@ class TestStyling:
     def test_tailwind_css_loaded(self, html):
         """Verify Tailwind CSS is linked."""
         links = html.find_all("link", rel="stylesheet")
-        css_srcs = [link["href"] for link in links]
+        css_srcs = [link["href"].split("?")[0] for link in links]  # ?v=<hash> cache stamp
         assert "/static/output.css" in css_srcs
 
     def test_favicon_present(self, html):

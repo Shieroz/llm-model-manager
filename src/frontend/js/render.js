@@ -245,7 +245,7 @@ const Render = (() => {
                 <div class="flex justify-between items-start gap-2">
                     <div class="flex flex-col gap-1.5 cursor-pointer file-expand-icon text-gray-400 flex-1 min-w-0" onclick="toggleStorageDetails('${blockId}')">
                         <div class="flex items-center gap-2 flex-wrap">
-                            <span class="text-xs bg-gray-700 text-gray-300 px-2 py-0.5 rounded border border-gray-600 font-mono" title="${Utils.escapeHtml(rev.sha)}">${Utils.escapeHtml(rev.short_sha)}</span>
+                            <span class="text-xs bg-gray-700 text-gray-300 px-2 py-0.5 rounded border border-gray-600 font-mono max-w-full truncate" title="${Utils.escapeHtml(rev.sha)}">${Utils.escapeHtml(rev.short_sha)}</span>
                             ${refs}
                             <span class="text-sm font-mono text-gray-300">${Utils.escapeHtml(rev.size_str)}</span>
                             <span class="text-xs">${isExpanded ? "\u25B2" : "\u25BC"}</span>
