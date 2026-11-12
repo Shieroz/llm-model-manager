@@ -12,7 +12,7 @@ const Strata = (() => {
         vision: [["off", "off"], ["on", "on (reader picked by VRAM)"], ["gpu", "on, GPU reader"], ["cpu", "on, CPU reader"]],
         kv: [["int8", "int8 (default)"], ["q4_0", "q4_0 (half the memory)"], ["k8v4", "k8v4"], ["fp16", "fp16"]],
         drafting: [["auto", "auto"], ["mtp", "MTP"], ["dflash2", "DFlash2"], ["off", "off"]],
-        tune: [["quick", "quick (~20 min)"], ["thorough", "thorough (up to 2 h)"], ["skip", "skip"]],
+        tune: [["quick", "quick, ~20 min"], ["thorough", "thorough, ≤2 h"], ["skip", "skip"]],
     };
 
     async function getJson(url, opts) {
@@ -55,13 +55,13 @@ const Strata = (() => {
                 <span class="font-bold text-gray-200">${n} <span class="text-xs font-mono text-blue-300">${Utils.escapeHtml(p.family || "")} ${Utils.escapeHtml(p.model || "")}</span></span>
                 <span class="text-xs text-gray-500">${tuned}${p.no_key ? "" : ' · <span class="text-red-400">has an API key: llama-swap can\'t use it</span>'}</span>
             </div>
-            <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            <div class="grid grid-cols-2 xl:grid-cols-3 gap-3">
                 ${field("Context", select(`st_context_${n}`, CHOICES.context, contextLabel(p.context), "keep"), "More context takes VRAM from the expert cache")}
                 ${field("Parallel requests", `<input id="st_parallel_${n}" type="number" min="1" max="8" value="${p.parallel ?? ""}" placeholder="fit to card" class="mt-1 w-full bg-gray-700 border-gray-600 rounded p-1 text-white text-sm">`, "1 is fastest on one card")}
                 ${field("Pictures", select(`st_vision_${n}`, CHOICES.vision, p.vision, "keep"), "")}
-                ${field("KV format", select(`st_kv_${n}`, CHOICES.kv, p.kv, "Strata default (int8)"), "")}
-                ${field("Drafter", select(`st_drafting_${n}`, CHOICES.drafting, p.drafting, "Strata default (auto)"), "")}
-                ${field("Tuning", select(`st_tune_${n}`, CHOICES.tune, p.tune, "keep"), `<span class="inline-flex items-center gap-1"><input id="st_retune_${n}" type="checkbox" class="accent-orange-500"> measure again</span>`)}
+                ${field("KV format", select(`st_kv_${n}`, CHOICES.kv, p.kv, "default (int8)"), "")}
+                ${field("Drafter", select(`st_drafting_${n}`, CHOICES.drafting, p.drafting, "default (auto)"), "")}
+                ${field("Tuning", select(`st_tune_${n}`, CHOICES.tune, p.tune, "keep"), `<span class="inline-flex items-center gap-1"><input id="st_retune_${n}" type="checkbox" class="accent-orange-500"> measure again</span><span class="block">A tuned preset only measures again when this is ticked</span>`)}
             </div>
             ${field("Advanced engine settings (one KEY=VALUE per line)",
                 `<textarea id="st_extra_${n}" rows="3" placeholder="none set (example: prefill=65536)" class="mt-1 w-full bg-gray-700 border-gray-600 rounded p-1 text-white text-xs font-mono">${Utils.escapeHtml(extra)}</textarea>`,
@@ -90,6 +90,11 @@ const Strata = (() => {
             Utils.getEl("strataList").innerHTML = presets.length
                 ? presets.map(presetHtml).join("")
                 : '<p class="text-xs text-gray-500 italic">No Strata presets yet: run /etc/komodo/stacks/strata/prepare.sh.</p>';
+            // A new tuning mode does nothing on a tuned preset unless it measures again (strata launch --retune).
+            presets.forEach(p => {
+                const sel = Utils.getEl(`st_tune_${p.name}`);
+                if (sel) sel.onchange = () => { Utils.getEl(`st_retune_${p.name}`).checked = sel.value !== "" && sel.value !== "skip" && sel.value !== p.tune; };
+            });
         }
         showJob();
     }

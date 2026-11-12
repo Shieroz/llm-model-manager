@@ -46,10 +46,10 @@ const Power = (() => {
                 <span class="font-bold text-gray-300 text-sm">${name}</span>
                 <span class="text-gray-400">cap <span class="text-white font-mono">${g.cap_w} W</span>${isDefault ? " (default)" : ""}<span class="font-mono">${draw}</span></span>
             </div>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
                 <span class="text-xs text-gray-500 w-12 text-right">${g.min_w} W</span>
                 <input type="range" id="power_range_${name}" min="${g.min_w}" max="${g.max_w}" step="5" value="${value}"
-                    class="flex-1 accent-orange-500" oninput="Power.onInput('${name}', this.value)">
+                    class="flex-1 min-w-32 accent-orange-500" oninput="Power.onInput('${name}', this.value)">
                 <span class="text-xs text-gray-500 w-12">${g.max_w} W</span>
                 <input type="number" id="power_num_${name}" min="${g.min_w}" max="${g.max_w}" step="5" value="${value}"
                     class="w-20 bg-gray-700 border-gray-600 rounded p-1 text-white text-sm" oninput="Power.onInput('${name}', this.value)">
