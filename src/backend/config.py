@@ -11,7 +11,7 @@ LLAMA_SWAP_CONTAINER = os.environ.get("LLAMA_SWAP_CONTAINER", "llama-swap")
 
 # --- GPUs ---
 def parse_gpus(spec: str) -> dict:
-    """'r9700:Vulkan0,b50:Vulkan1' -> {'r9700': 'Vulkan0', 'b50': 'Vulkan1'}, in order.
+    """'r9700:Vulkan0,card2:Vulkan1' -> {'r9700': 'Vulkan0', 'card2': 'Vulkan1'}, in order.
     The value is the llama.cpp device name (`llama-server --list-devices`)."""
     gpus = {}
     for item in spec.split(","):

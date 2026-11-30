@@ -9,7 +9,7 @@ from backend.api import get_power, set_power
 from backend.models import PowerLimitReq
 
 R9700 = "0000:01:00.0"
-B50 = "0000:02:00.0"
+CARD2 = "0000:02:00.0"
 
 
 def write(path, value):
@@ -20,19 +20,19 @@ def write(path, value):
 
 @pytest.fixture()
 def fake_sysfs(tmp_state_dir, monkeypatch):
-    """A /sys with an amdgpu R9700 (210-300 W) and an xe B50 that has only power1_cap."""
+    """A /sys with an amdgpu R9700 (210-300 W) and a second card that has only power1_cap."""
     root = tmp_state_dir / "sys"
     amd = root / "bus/pci/devices" / R9700 / "hwmon/hwmon1"
     for k, v in {"name": "amdgpu", "power1_cap": 300_000_000, "power1_cap_min": 210_000_000,
                  "power1_cap_max": 300_000_000, "power1_cap_default": 300_000_000,
                  "power1_average": 16_000_000}.items():
         write(str(amd / k), v)
-    xe = root / "bus/pci/devices" / B50 / "hwmon/hwmon0"
-    write(str(xe / "name"), "xe")
-    write(str(xe / "power1_cap"), 70_000_000)
+    ro = root / "bus/pci/devices" / CARD2 / "hwmon/hwmon0"
+    write(str(ro / "name"), "other")
+    write(str(ro / "power1_cap"), 70_000_000)
     monkeypatch.setenv("POWER_SYSFS", str(root))
-    monkeypatch.setenv("GPU_PCI", f"r9700:{R9700},b50:{B50}")
-    return {"root": root, "amd": amd, "xe": xe, "served": tmp_state_dir}
+    monkeypatch.setenv("GPU_PCI", f"r9700:{R9700},card2:{CARD2}")
+    return {"root": root, "amd": amd, "ro": ro, "served": tmp_state_dir}
 
 
 def cap_uw(d):
@@ -40,17 +40,17 @@ def cap_uw(d):
 
 
 def test_parse_gpu_pci_keeps_colons_in_address():
-    assert power.parse_gpu_pci(f"r9700:{R9700}, b50:{B50},") == {"r9700": R9700, "b50": B50}
+    assert power.parse_gpu_pci(f"r9700:{R9700}, card2:{CARD2},") == {"r9700": R9700, "card2": CARD2}
 
 
 def test_status_reports_watts_and_controllability(fake_sysfs):
     s = power.status()
     assert s["enabled"] is True
-    r9700, b50 = s["gpus"]
+    r9700, card2 = s["gpus"]
     assert r9700["name"] == "r9700"
     assert (r9700["cap_w"], r9700["min_w"], r9700["max_w"], r9700["default_w"], r9700["draw_w"]) == (300, 210, 300, 300, 16)
     assert r9700["controllable"] is True and r9700["driver"] == "amdgpu"
-    assert b50["controllable"] is False and b50["cap_w"] == 70
+    assert card2["controllable"] is False and card2["cap_w"] == 70
 
 
 def test_status_disabled_without_sysfs_mount(tmp_state_dir, monkeypatch):
@@ -84,8 +84,8 @@ def test_set_limit_rejects_out_of_range(fake_sysfs, watts):
 
 def test_set_limit_refuses_card_without_range(fake_sysfs):
     with pytest.raises(ValueError):
-        power.set_limit("b50", 60)
-    assert cap_uw(fake_sysfs["xe"]) == 70_000_000
+        power.set_limit("card2", 60)
+    assert cap_uw(fake_sysfs["ro"]) == 70_000_000
 
 
 def test_set_limit_unknown_gpu(fake_sysfs):

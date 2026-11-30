@@ -2,8 +2,8 @@
 
 The host's /sys is bind-mounted read-write at POWER_SYSFS (docker-compose.power.yml), and each
 card is found by its PCI address from GPU_PCI, so card renumbering across reboots doesn't matter.
-A card is controllable when its hwmon exposes power1_cap plus power1_cap_min/max (amdgpu does;
-xe on the B50 exposes only power1_cap, so it is shown read-only).
+A card is controllable when its hwmon exposes power1_cap plus power1_cap_min/max (amdgpu does);
+a card that exposes power1_cap alone is shown read-only.
 
 sysfs caps reset on reboot: the chosen limits are saved in SERVED_DIR/power.json and applied
 again when the app starts.
@@ -22,7 +22,7 @@ POWER_FILE_NAME = "power.json"
 
 
 def parse_gpu_pci(spec: str) -> dict:
-    """'r9700:0000:01:00.0,b50:0000:02:00.0' -> {'r9700': '0000:01:00.0', ...}."""
+    """'r9700:0000:01:00.0,card2:0000:02:00.0' -> {'r9700': '0000:01:00.0', ...}."""
     out = {}
     for item in spec.split(","):
         name, _, pci = item.strip().partition(":")

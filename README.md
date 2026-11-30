@@ -14,9 +14,8 @@ Open `http://localhost:8000` → deploy a model → it appears at `http://localh
 ## Backends
 
 ```bash
-LLAMA_BACKEND=vulkan ./up.sh   # AMD/Intel Vulkan
-LLAMA_BACKEND=sycl ./up.sh     # Intel SYCL
-LLAMA_BACKEND=openvino ./up.sh # Intel OpenVINO
+LLAMA_BACKEND=vulkan ./up.sh   # AMD Vulkan
+LLAMA_BACKEND=cuda ./up.sh     # NVIDIA CUDA (default)
 ```
 
 ## How It Works
@@ -37,7 +36,7 @@ State is persisted in `/models/served/state.json`. Model cache lives at `/models
 | `MODELS` | *(required)* | Host path mounted as `/models` |
 | `HF_TOKEN` | *(required)* | HuggingFace token for gated models |
 | `LOG_LEVEL` | `INFO` | Python log level |
-| `LLAMA_BACKEND` | `cuda` | GPU backend: `cuda`, `vulkan`, `sycl`, `openvino` |
+| `LLAMA_BACKEND` | `cuda` | GPU backend: `cuda`, `vulkan` |
 | `LLAMA_DOCKERFILE` | `Dockerfile.llama.cuda` | llama-swap Dockerfile to use |
 
 ## API
@@ -59,7 +58,7 @@ State is persisted in `/models/served/state.json`. Model cache lives at `/models
 Name your cards in `.env` with their llama.cpp device names (`llama-server --list-devices`):
 
 ```bash
-GPUS=r9700:Vulkan0,b50:Vulkan1
+GPUS=r9700:Vulkan0,card2:Vulkan1
 ```
 
 The deploy form then gets a **GPU** choice per config: one card, or *All GPUs*. llama-server is

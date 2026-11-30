@@ -45,7 +45,7 @@ class TestStrataSync:
         assert state["qwen-flash"]["status"] == "ready"  # no HF snapshot needed
 
     def test_shares_r9700_with_llama_configs(self, tmp_state_dir, strata_on):
-        cfg, _ = run_sync(tmp_state_dir, [strata("qwen-flash"), gguf("small", gpu="b50")])
+        cfg, _ = run_sync(tmp_state_dir, [strata("qwen-flash"), gguf("small", gpu="card2")])
         matrix = cfg["routing"]["router"]["settings"]["matrix"]
         assert matrix["vars"] == {"m0": "qwen-flash", "m1": "small-Q4_K_M"}
         assert matrix["sets"] == {"gpus": "(m0) & (m1)"}
